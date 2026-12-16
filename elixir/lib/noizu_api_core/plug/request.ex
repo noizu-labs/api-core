@@ -15,6 +15,11 @@ defmodule NoizuApiCore.Plug.Request do
 
   The last two feed `NoizuApiCore.Build.meta/2` (`received_at`, `duration_ms`).
 
+  Also (contract 0.3): the identity is stored with `NoizuApiCore.Context.put/1`
+  and `Logger.metadata/1` (`request_id`, `trace_id`, and `parent_id` when
+  set), and the `[:noizu_api_core, :request, :start]` telemetry event fires.
+  `NoizuApiCore.Plug.Render` fires the matching `:stop` event.
+
   Procedure (section 12.2):
 
     1. A trusted caller whose `X-Request-Id` matches the short-UUID format
@@ -74,11 +79,16 @@ defmodule NoizuApiCore.Plug.Request do
       session_id: sanitize(header(conn, "x-request-session"))
     }
 
+    received_at = DateTime.utc_now()
+    publish_identity(request, traceparent)
+    emit_start(conn, request, received_at)
+
     conn
     |> assign(:api_core_request, request)
     |> assign(:api_core_traceparent, traceparent)
-    |> assign(:api_core_received_at, DateTime.utc_now())
+    |> assign(:api_core_received_at, received_at)
     |> assign(:api_core_started_at, System.monotonic_time(:millisecond))
+    |> assign(:api_core_started_at_native, System.monotonic_time())
     |> register_before_send(fn c ->
       c
       |> put_resp_header("x-request-id", id)
@@ -107,6 +117,40 @@ defmodule NoizuApiCore.Plug.Request do
   def valid_id?(_), do: false
 
   # -- internals -----------------------------------------------------------
+
+  # Contract 0.3 section 2.1: the identity is reachable without the conn.
+  defp publish_identity(request, traceparent) do
+    NoizuApiCore.Context.put(%{
+      request_id: request.id,
+      parent_id: request.parent_id,
+      trace_id: request.trace_id,
+      traceparent: traceparent
+    })
+
+    # A nil value removes the key, so a stale parent_id from an earlier
+    # request on the same process never leaks into this one.
+    Logger.metadata(
+      request_id: request.id,
+      parent_id: request.parent_id,
+      trace_id: request.trace_id
+    )
+  end
+
+  # Contract 0.3 section 5: [:noizu_api_core, :request, :start].
+  defp emit_start(conn, request, received_at) do
+    :telemetry.execute(
+      [:noizu_api_core, :request, :start],
+      %{system_time: System.system_time()},
+      %{
+        request_id: request.id,
+        parent_id: request.parent_id,
+        trace_id: request.trace_id,
+        method: conn.method,
+        path: conn.request_path,
+        received_at: received_at |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
+      }
+    )
+  end
 
   defp resolve_id(conn, trusted) do
     case header(conn, "x-request-id") do

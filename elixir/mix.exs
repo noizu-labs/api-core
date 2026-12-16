@@ -4,7 +4,7 @@ defmodule NoizuApiCore.MixProject do
   def project do
     [
       app: :noizu_api_core,
-      version: "0.2.0",
+      version: "0.3.0",
       elixir: "~> 1.15",
       start_permanent: false,
       deps: deps(),
@@ -14,14 +14,19 @@ defmodule NoizuApiCore.MixProject do
   end
 
   def application do
-    []
+    [extra_applications: [:logger, :crypto]]
   end
 
   defp deps do
     [
       {:jason, "~> 1.4"},
       # Server adapter (NoizuApiCore.Plug.*) — v1 ships plug as a hard dep.
-      {:plug, "~> 1.16"}
+      {:plug, "~> 1.16"},
+      {:telemetry, "~> 1.0"},
+      # Optional integrations: the modules that use them compile only when
+      # the dependency is present in the host application.
+      {:req, "~> 0.5", optional: true},
+      {:ecto, "~> 3.10", optional: true}
     ]
   end
 
