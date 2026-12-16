@@ -9,33 +9,196 @@ defmodule NoizuApiCore.Codes do
   """
 
   @codes %{
-    "request.malformed" => %{category: "request", default_status: 400, retryable: false, title: "Invalid syntax", template: nil},
-    "request.method_not_allowed" => %{category: "request", default_status: 405, retryable: false, title: "Method not allowed", template: nil},
-    "request.unsupported_media_type" => %{category: "request", default_status: 415, retryable: false, title: "Unsupported media type", template: nil},
-    "request.precondition_required" => %{category: "request", default_status: 428, retryable: false, title: "Precondition required", template: nil},
-    "request.invalid_cursor" => %{category: "request", default_status: 400, retryable: false, title: "Invalid cursor", template: nil},
-    "request.cursor_mismatch" => %{category: "request", default_status: 400, retryable: false, title: "Cursor mismatch", template: nil},
-    "request.anchor_excluded" => %{category: "request", default_status: 422, retryable: false, title: "Anchor does not match the filter", template: nil},
-    "validation.required" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid field value", template: nil},
-    "validation.too_long" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid input", template: "{field} must be at most {max, number} characters"},
-    "validation.invalid" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid input", template: "{field} is not valid"},
-    "validation.too_short" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid input", template: "{field} must be at least {min, number} characters"},
-    "validation.format" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid input", template: "{field} has an invalid format"},
-    "validation.out_of_range" => %{category: "validation", default_status: 422, retryable: false, title: "Invalid input", template: "{field} is out of range"},
-    "auth.token_expired" => %{category: "auth", default_status: 401, retryable: false, title: "Invalid credentials", template: nil},
-    "permission.denied" => %{category: "permission", default_status: 403, retryable: false, title: "Permission denied", template: nil},
-    "not_found.resource" => %{category: "not_found", default_status: 404, retryable: false, title: "Resource not found", template: nil},
-    "not_found.gone" => %{category: "not_found", default_status: 410, retryable: false, title: "Resource permanently deleted", template: nil},
-    "conflict.invalid_state" => %{category: "conflict", default_status: 409, retryable: false, title: "Operation not allowed", template: "You cannot {action} an order with the status {state}"},
-    "conflict.duplicate" => %{category: "conflict", default_status: 409, retryable: false, title: "Already exists", template: nil},
-    "conflict.version_mismatch" => %{category: "conflict", default_status: 412, retryable: false, title: "Version mismatch", template: nil},
-    "rate_limit.exceeded" => %{category: "rate_limit", default_status: 429, retryable: true, title: "Too many requests", template: nil},
-    "dependency.bad_response" => %{category: "dependency", default_status: 502, retryable: true, title: "Upstream bad response", template: nil},
-    "dependency.unavailable" => %{category: "dependency", default_status: 503, retryable: true, title: "Service temporarily unavailable", template: "The service is temporarily unavailable. Try again in {seconds, plural, one {# second} other {# seconds}}."},
-    "dependency.timeout" => %{category: "dependency", default_status: 504, retryable: true, title: "Upstream timeout", template: nil},
-    "internal.error" => %{category: "internal", default_status: 500, retryable: nil, title: "Internal error", template: nil},
-    "internal.maintenance" => %{category: "internal", default_status: 503, retryable: true, title: "Service in maintenance", template: nil},
-    "batch.partial_failure" => %{category: "batch", default_status: 200, retryable: false, title: "Some items failed", template: "{failed, number} of {total, number} items failed"},
+    "request.malformed" => %{
+      category: "request",
+      default_status: 400,
+      retryable: false,
+      title: "Invalid syntax",
+      template: nil
+    },
+    "request.method_not_allowed" => %{
+      category: "request",
+      default_status: 405,
+      retryable: false,
+      title: "Method not allowed",
+      template: nil
+    },
+    "request.unsupported_media_type" => %{
+      category: "request",
+      default_status: 415,
+      retryable: false,
+      title: "Unsupported media type",
+      template: nil
+    },
+    "request.precondition_required" => %{
+      category: "request",
+      default_status: 428,
+      retryable: false,
+      title: "Precondition required",
+      template: nil
+    },
+    "request.invalid_cursor" => %{
+      category: "request",
+      default_status: 400,
+      retryable: false,
+      title: "Invalid cursor",
+      template: nil
+    },
+    "request.cursor_mismatch" => %{
+      category: "request",
+      default_status: 400,
+      retryable: false,
+      title: "Cursor mismatch",
+      template: nil
+    },
+    "request.anchor_excluded" => %{
+      category: "request",
+      default_status: 422,
+      retryable: false,
+      title: "Anchor does not match the filter",
+      template: nil
+    },
+    "validation.required" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid field value",
+      template: nil
+    },
+    "validation.too_long" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} must be at most {max, number} characters"
+    },
+    "validation.invalid" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} is not valid"
+    },
+    "validation.too_short" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} must be at least {min, number} characters"
+    },
+    "validation.format" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} has an invalid format"
+    },
+    "validation.out_of_range" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} is out of range"
+    },
+    "auth.token_expired" => %{
+      category: "auth",
+      default_status: 401,
+      retryable: false,
+      title: "Invalid credentials",
+      template: nil
+    },
+    "permission.denied" => %{
+      category: "permission",
+      default_status: 403,
+      retryable: false,
+      title: "Permission denied",
+      template: nil
+    },
+    "not_found.resource" => %{
+      category: "not_found",
+      default_status: 404,
+      retryable: false,
+      title: "Resource not found",
+      template: nil
+    },
+    "not_found.gone" => %{
+      category: "not_found",
+      default_status: 410,
+      retryable: false,
+      title: "Resource permanently deleted",
+      template: nil
+    },
+    "conflict.invalid_state" => %{
+      category: "conflict",
+      default_status: 409,
+      retryable: false,
+      title: "Operation not allowed",
+      template: "You cannot {action} an order with the status {state}"
+    },
+    "conflict.duplicate" => %{
+      category: "conflict",
+      default_status: 409,
+      retryable: false,
+      title: "Already exists",
+      template: nil
+    },
+    "conflict.version_mismatch" => %{
+      category: "conflict",
+      default_status: 412,
+      retryable: false,
+      title: "Version mismatch",
+      template: nil
+    },
+    "rate_limit.exceeded" => %{
+      category: "rate_limit",
+      default_status: 429,
+      retryable: true,
+      title: "Too many requests",
+      template: nil
+    },
+    "dependency.bad_response" => %{
+      category: "dependency",
+      default_status: 502,
+      retryable: true,
+      title: "Upstream bad response",
+      template: nil
+    },
+    "dependency.unavailable" => %{
+      category: "dependency",
+      default_status: 503,
+      retryable: true,
+      title: "Service temporarily unavailable",
+      template:
+        "The service is temporarily unavailable. Try again in {seconds, plural, one {# second} other {# seconds}}."
+    },
+    "dependency.timeout" => %{
+      category: "dependency",
+      default_status: 504,
+      retryable: true,
+      title: "Upstream timeout",
+      template: nil
+    },
+    "internal.error" => %{
+      category: "internal",
+      default_status: 500,
+      retryable: nil,
+      title: "Internal error",
+      template: nil
+    },
+    "internal.maintenance" => %{
+      category: "internal",
+      default_status: 503,
+      retryable: true,
+      title: "Service in maintenance",
+      template: nil
+    },
+    "batch.partial_failure" => %{
+      category: "batch",
+      default_status: 200,
+      retryable: false,
+      title: "Some items failed",
+      template: "{failed, number} of {total, number} items failed"
+    }
   }
 
   @spec codes :: map()
