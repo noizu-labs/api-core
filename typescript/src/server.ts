@@ -1,0 +1,136 @@
+// server.ts — SPEC.md sections 9 and 14: envelope responses and the
+// section 14.3 application/problem+json negotiation.
+// Owns: envelopeResponse (headers per 14 + 9 method patterns), negotiateProblem,
+// respond (the one-call route-handler helper).
+// Works with: standard fetch globals only (Request/Response/Headers) — safe for
+// Next.js route handlers and edge workers. No node:* imports.
+// Invariant: success and partial responses are ALWAYS the application/json
+// envelope (14.3 rule 5); problem+json is returned only for failures when the
+// client asked for it and did not also accept application/json (14.3 rule 1).
+
+import type { Envelope } from "./envelope.js";
+import type { Problem, Resource } from "./index.js";
+import type { HeaderSource } from "./requestid.js";
+
+/** Extra header overrides a route handler can force onto the response. */
+export interface EnvelopeInit {
+  headers?: HeaderSource;
+  /** Overrides for the `Location` header (POST create / 202, section 9.2). */
+  location?: string;
+  /** Overrides `Retry-After` (429/503, section 14). */
+  retryAfter?: number | string;
+  /** Overrides the `Deprecation` date (section 14). */
+  deprecation?: string;
+}
+
+const VARY = "Accept, Accept-Language, Authorization";
+
+type AcceptSource = Request | Headers | string;
+
+/** Extract the raw `Accept` header value from a Request, Headers or string. */
+function acceptHeader(source: AcceptSource | undefined): string {
+  if (source === undefined) return "";
+  if (typeof source === "string") return source;
+  if (source instanceof Headers) return source.get("accept") ?? "";
+  return source.headers.get("accept") ?? "";
+}
+
+/** Media types in an Accept header, lowercased, parameters stripped. */
+function acceptTypes(accept: string): string[] {
+  return accept
+    .split(",")
+    .map((entry) => entry.split(";")[0].trim().toLowerCase())
+    .filter((entry) => entry !== "");
+}
+
+function isResource(data: unknown): data is Resource {
+  return (
+    typeof data === "object" &&
+    data !== null &&
+    !Array.isArray(data) &&
+    typeof (data as { version?: unknown }).version === "string"
+  );
+}
+
+/**
+ * Serialize an envelope as an HTTP Response (sections 4, 9 and 14).
+ *
+ * Headers: `Content-Type: application/json`; `Content-Language` from
+ * `meta.locale`; `ETag` (quoted resource version) when `data` is one resource;
+ * `Location` / `Retry-After` / `Deprecation` from init or derived
+ * (`Retry-After` from the first issue with `retry_after_s`; `Deprecation`
+ * from a deprecation-severity issue's `args.date`); `Vary`; `X-Request-Id`.
+ * The status is `envelope.status` — init cannot override it.
+ */
+export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit = {}): Response {
+  const headers = new Headers(init.headers);
+  headers.set("content-type", "application/json");
+  headers.set("vary", VARY);
+  if (envelope.meta?.locale) headers.set("content-language", envelope.meta.locale);
+  if (envelope.meta?.request?.id) headers.set("x-request-id", envelope.meta.request.id);
+  if (isResource(envelope.data)) headers.set("etag", `"${envelope.data.version}"`);
+
+  const location = init.location;
+  if (location !== undefined) headers.set("location", location);
+
+  const retryAfter =
+    init.retryAfter ?? envelope.issues.find((p) => p.retry_after_s !== undefined)?.retry_after_s;
+  if (retryAfter !== undefined) headers.set("retry-after", String(retryAfter));
+
+  const deprecation =
+    init.deprecation ??
+    envelope.issues.find((p) => p.severity === "deprecation")?.args?.date;
+  if (deprecation !== undefined && typeof deprecation !== "object") {
+    headers.set("deprecation", String(deprecation));
+  }
+
+  return new Response(JSON.stringify(envelope), { status: envelope.status, headers });
+}
+
+/**
+ * Section 14.3: build an RFC 9457 problem+json Response for a failure, or
+ * return null when the negotiation says "send the envelope".
+ *
+ * Sends problem+json only when ALL hold: outcome is `failure`; the Accept
+ * header contains `application/problem+json`; it does not also contain
+ * `application/json` (14.3 rule 1). The body is the first issue with
+ * severity `error`, plus `detail` (= message, rule 3) and `request_id`
+ * (= meta.request.id, rule 4); there is no `meta` (rule 4).
+ */
+export function negotiateProblem(
+  requestOrAccept: AcceptSource | undefined,
+  envelope: Envelope<unknown>,
+): Response | null {
+  if (envelope.outcome !== "failure") return null;
+  const types = acceptTypes(acceptHeader(requestOrAccept));
+  if (!types.includes("application/problem+json")) return null;
+  if (types.includes("application/json")) return null;
+
+  const issue: Problem | undefined = envelope.issues.find((p) => p.severity === "error");
+  if (issue === undefined) return null;
+
+  const requestId = envelope.meta?.request?.id ?? "";
+  const body = {
+    ...issue,
+    detail: issue.message,
+    request_id: requestId,
+  };
+  const headers = new Headers();
+  headers.set("content-type", "application/problem+json");
+  headers.set("vary", VARY);
+  if (envelope.meta?.locale) headers.set("content-language", envelope.meta.locale);
+  if (requestId !== "") headers.set("x-request-id", requestId);
+  return new Response(JSON.stringify(body), { status: envelope.status, headers });
+}
+
+/**
+ * The one-call helper for route handlers: negotiate problem+json when the
+ * client asked for it (14.3), otherwise send the full envelope response.
+ */
+export function respond(
+  request: AcceptSource | undefined,
+  envelope: Envelope<unknown>,
+  init: EnvelopeInit = {},
+): Response {
+  return negotiateProblem(request, envelope) ?? envelopeResponse(envelope, init);
+}

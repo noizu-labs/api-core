@@ -17,10 +17,32 @@ export type { Meta, RequestMeta, CacheMeta };
 export type { BatchItem };
 export type { CodeDef, ProblemCode } from "./codes.js";
 export type { ValidationIssue, ValidationResult } from "./validate.js";
+export type { Traceparent, RequestIdentity, ResolveIdentityOptions } from "./requestid.js";
+export type { EnvelopeInit } from "./server.js";
+export type { ParseResult } from "./client.js";
 
 // Error-code catalog accessors.
 export { CODES, lookup } from "./codes.js";
 export { ERROR_CATEGORIES } from "./codes.js";
+
+// Request identity (section 12.2).
+export {
+  generateRequestId,
+  SHORT_ID_REGEX,
+  isShortId,
+  isTrustedFormat,
+  sanitizeReason,
+  sanitizeIdentifier,
+  parseTraceparent,
+  makeTraceparent,
+  resolveRequestIdentity,
+} from "./requestid.js";
+
+// Server adapters (sections 9 and 14).
+export { envelopeResponse, negotiateProblem, respond } from "./server.js";
+
+// Client adapters.
+export { parseEnvelope, requestIdHeaders } from "./client.js";
 
 // Builders.
 export {
