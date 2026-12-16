@@ -1,5 +1,5 @@
 {
-  "$schema_note": "Single source of truth for the api-core error-code catalog. Transcribed from SPEC.md (repo root). Every code string below is named literally in the spec. default_status: HTTP status per SPEC.md section 8 table (by 'Situation' row), or per the section that names the code for codes absent from the section 8 table (section 11.3 rule 3: 400 for request.invalid_cursor and request.cursor_mismatch; section 11.5 reject mode: 422 for request.anchor_excluded; section 16.4 example: 200 for batch.partial_failure). retryable: per the section 8 'Retryable' column; null ONLY for internal.error, which section 8 marks 'Maybe'. title: short generic English title; where the spec shows a title in a section 14.3/16 example body, that title is used verbatim (validation.too_long 'Invalid input' from 16.2/14.3, conflict.invalid_state 'Operation not allowed' from 16.5, conflict.duplicate 'Already exists' from 16.4, dependency.unavailable 'Service temporarily unavailable' from 16.3, batch.partial_failure 'Some items failed' from 16.4); all other titles are derived from the section 8 'Situation' column or the naming section's situation text. template: ICU MessageFormat source; populated ONLY where the spec itself shows a template string in a section 16 / 7.4 example, otherwise null. Codes are ordered by category in the section 15 ErrorCategory order, then alphabetically.",
+  "$schema_note": "Single source of truth for the api-core error-code catalog. Transcribed from SPEC.md (repo root). Every code string below is named literally in the spec, except the api-core extensions validation.invalid, validation.too_short, validation.format and validation.out_of_range (SPEC section 8 lists example codes; these cover common field-validation failures for the error mappers). default_status: HTTP status per SPEC.md section 8 table (by 'Situation' row), or per the section that names the code for codes absent from the section 8 table (section 11.3 rule 3: 400 for request.invalid_cursor and request.cursor_mismatch; section 11.5 reject mode: 422 for request.anchor_excluded; section 16.4 example: 200 for batch.partial_failure). retryable: per the section 8 'Retryable' column; null ONLY for internal.error, which section 8 marks 'Maybe'. title: short generic English title; where the spec shows a title in a section 14.3/16 example body, that title is used verbatim (validation.too_long 'Invalid input' from 16.2/14.3, conflict.invalid_state 'Operation not allowed' from 16.5, conflict.duplicate 'Already exists' from 16.4, dependency.unavailable 'Service temporarily unavailable' from 16.3, batch.partial_failure 'Some items failed' from 16.4); all other titles are derived from the section 8 'Situation' column or the naming section's situation text. template: ICU MessageFormat source; populated ONLY where the spec itself shows a template string in a section 16 / 7.4 example, otherwise null. Codes are ordered by category in the section 15 ErrorCategory order, then alphabetically.",
   "codes": [
     {
       "code": "request.malformed",
@@ -72,6 +72,38 @@
       "retryable": false,
       "title": "Invalid input",
       "template": "{field} must be at most {max, number} characters"
+    },
+    {
+      "code": "validation.invalid",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid input",
+      "template": "{field} is not valid"
+    },
+    {
+      "code": "validation.too_short",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid input",
+      "template": "{field} must be at least {min, number} characters"
+    },
+    {
+      "code": "validation.format",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid input",
+      "template": "{field} has an invalid format"
+    },
+    {
+      "code": "validation.out_of_range",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid input",
+      "template": "{field} is out of range"
     },
     {
       "code": "auth.token_expired",

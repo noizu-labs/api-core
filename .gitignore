@@ -8,3 +8,10 @@ deps/
 *.beam
 .DS_Store
 .direnv/
+
+# agent worktrees
+.claude/worktrees/
+# worktree symlinks to the main checkout (no trailing slash: matches symlinks too)
+node_modules
+deps
+_build

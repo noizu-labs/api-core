@@ -72,6 +72,34 @@ defmodule NoizuApiCore.Codes do
       title: "Invalid input",
       template: "{field} must be at most {max, number} characters"
     },
+    "validation.invalid" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} is not valid"
+    },
+    "validation.too_short" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} must be at least {min, number} characters"
+    },
+    "validation.format" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} has an invalid format"
+    },
+    "validation.out_of_range" => %{
+      category: "validation",
+      default_status: 422,
+      retryable: false,
+      title: "Invalid input",
+      template: "{field} is out of range"
+    },
     "auth.token_expired" => %{
       category: "auth",
       default_status: 401,
