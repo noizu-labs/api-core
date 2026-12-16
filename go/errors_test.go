@@ -134,7 +134,7 @@ func TestFieldIssueMessageTemplate(t *testing.T) {
 	if p.Message != "sku must be at least {min, number} characters" {
 		t.Errorf("missing arg should stay verbatim: %q", p.Message)
 	}
-	if p = FieldIssue("/name", "validation.required", nil); p.Message != p.Title {
+	if p = FieldIssue("/email", "conflict.duplicate", nil); p.Message != p.Title {
 		t.Errorf("no template should use title: %q", p.Message)
 	}
 	if p = FieldIssue("/n", "validation.too_long", map[string]any{"max": 2.5}); p.Message != "n must be at most 2.5 characters" {
