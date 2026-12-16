@@ -1,0 +1,13 @@
+{
+  "name": "api-core-demo-typescript",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "engines": { "node": ">=20" },
+  "scripts": {
+    "build": "tsc",
+    "start": "npm run build && node dist/server.js"
+  },
+  "dependencies": { "@noizu/api-core": "file:../../typescript" },
+  "devDependencies": { "@types/node": "^20.14.0", "typescript": "^5.5.4" }
+}
