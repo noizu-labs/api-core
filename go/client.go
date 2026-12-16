@@ -97,11 +97,11 @@ func outboundTraceparent(id Identity) string {
 
 // Typed is Envelope with a typed Data field. Same JSON.
 type Typed[T any] struct {
-	Outcome    Outcome   `json:"outcome"`
-	Status     int       `json:"status"`
-	Kind       string    `json:"kind"`
-	Data       T         `json:"data"`
-	Pagination *Page     `json:"pagination"`
+	Outcome    Outcome   `json:"outcome" swaggertype:"string" enums:"success,partial,failure" example:"success"`
+	Status     int       `json:"status" example:"200"`
+	Kind       string    `json:"kind" example:"user"`
+	Data       T         `json:"data" extensions:"x-nullable"`
+	Pagination *Page     `json:"pagination" extensions:"x-nullable"`
 	Issues     []Problem `json:"issues"`
 	Meta       Meta      `json:"meta"`
 }
@@ -109,10 +109,10 @@ type Typed[T any] struct {
 // TypedBatchItem is BatchItem with a typed Data field. Use it as the
 // element type of T when decoding a batch envelope: Typed[[]TypedBatchItem[U]].
 type TypedBatchItem[T any] struct {
-	Index   int       `json:"index"`
-	Outcome Outcome   `json:"outcome"`
-	Status  int       `json:"status"`
-	Data    T         `json:"data"`
+	Index   int       `json:"index" example:"0"`
+	Outcome Outcome   `json:"outcome" swaggertype:"string" enums:"success,partial,failure" example:"success"`
+	Status  int       `json:"status" example:"200"`
+	Data    T         `json:"data" extensions:"x-nullable"`
 	Issues  []Problem `json:"issues"`
 }
 

@@ -13,6 +13,9 @@
 
 ## go
 
+## 0.3.1 — 2026-12-17 (tag `go/v0.3.1`)
+- swag (swaggo) struct tags on the envelope, problem, meta, page, batch and resource types: inline enums for outcome/severity/category/cache status/invalidation, `x-nullable` on `data`/`pagination`/`meta.cache`/`expires_at`/`ttl_s`/`next`/`prev`, `swaggertype:"object"` for problem `args`, examples throughout. No import of swag; verified with `swag init --parseDependency --parseVendor` (v1.16.4) on a vendored consumer using `Typed[User]` / `Typed[[]User]`. README section added.
+
 ## 0.3.0 — 2026-12-17 (tag `go/v0.3.0`)
 - Cursor codec (`NewCursorCodec`, `FilterHash`, `ParsePageParams`, `LinkHeader`/`WithLinkHeader`), generics `Typed[T]`/`Decode[T]`/`DecodeResponse[T]`, `NewTransport` (forwards X-Request-Id + child traceparent), `LogAttrs`, `Error`/`ProblemFromError`/`RegisterError`/`FailureFromError`/`FieldIssue`, cache metadata (`AggregateCache`, `CacheDiagnostics`, vtags, `WithSurrogateKeys`/`WithCacheTag`), `Observer` + `SlogObserver` via `Options.Observer`. Additive, still stdlib-only (#9, #11).
 

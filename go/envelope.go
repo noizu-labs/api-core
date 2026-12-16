@@ -20,11 +20,11 @@ const (
 // All seven fields are always encoded: omitempty is never used on them.
 // An empty value is null or []. See SPEC.md sections 3 rule 2 and 4.
 type Envelope struct {
-	Outcome    Outcome   `json:"outcome"`
-	Status     int       `json:"status"`
-	Kind       string    `json:"kind"`
-	Data       any       `json:"data"`
-	Pagination *Page     `json:"pagination"`
+	Outcome    Outcome   `json:"outcome" swaggertype:"string" enums:"success,partial,failure" example:"success"`
+	Status     int       `json:"status" example:"200"`
+	Kind       string    `json:"kind" example:"user"`
+	Data       any       `json:"data" extensions:"x-nullable"`
+	Pagination *Page     `json:"pagination" extensions:"x-nullable"`
 	Issues     []Problem `json:"issues"`
 	Meta       Meta      `json:"meta"`
 }
