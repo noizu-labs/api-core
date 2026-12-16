@@ -98,3 +98,43 @@ jobs:
             echo "Run the generators (node catalog/generate.ts; cd catalog && go run .; elixir catalog/generate.exs; mix format elixir/lib/noizu_api_core/codes.ex) and commit the results."
             exit 1
           fi
+
+  demos:
+    name: demos (3 servers + smoke contract)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.18"
+      - name: build TypeScript library (demo consumes dist via file:)
+        working-directory: typescript
+        run: npm ci && npm run build
+      - name: build demos
+        run: |
+          (cd demo/typescript && npm ci && npm run build)
+          (cd demo/go && go build -o demo-go .)
+          (cd demo/elixir && mix deps.get && mix compile)
+      - name: start demos
+        run: |
+          (cd demo/typescript && node dist/server.js > /tmp/demo-ts.log 2>&1 &)
+          (cd demo/go && ./demo-go > /tmp/demo-go.log 2>&1 &)
+          (cd demo/elixir && mix run --no-halt > /tmp/demo-ex.log 2>&1 &)
+          for port in 4101 4102 4103; do
+            for _ in $(seq 1 60); do curl -s -o /dev/null "localhost:$port/users" && break; sleep 1; done
+          done
+      - name: smoke contract (all three)
+        run: |
+          rc=0
+          for port in 4101 4102 4103; do bash demo/smoke.sh "http://localhost:$port" || rc=1; done
+          exit $rc
+      - name: server logs on failure
+        if: failure()
+        run: tail -n 50 /tmp/demo-*.log

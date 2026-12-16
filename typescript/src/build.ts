@@ -10,6 +10,7 @@ import type { Resource } from "./resource.js";
 import type { Page } from "./page.js";
 import type { Meta, RequestMeta, CacheMeta } from "./meta.js";
 import type { BatchItem } from "./batch.js";
+import type { RequestIdentity } from "./requestid.js";
 import { lookup } from "./codes.js";
 import { validateEnvelope } from "./validate.js";
 
@@ -62,6 +63,40 @@ export function makeMeta(opts: MetaOptions = {}): Meta {
   };
 }
 
+export interface IdentityMetaOptions {
+  /** Required: the API version that produced the response. */
+  apiVersion: string;
+  /** Defaults to "en". */
+  locale?: string;
+  /** When the request was received (RFC 3339 string, Date or epoch ms). Overrides identity.receivedAt; defaults to it, else now. */
+  receivedAt?: string | Date | number;
+}
+
+/**
+ * Build a full Meta from a resolved request identity. `duration_ms` is
+ * computed at call time (now minus `opts.receivedAt ?? identity.receivedAt`; 0 when neither is set).
+ */
+export function metaFromIdentity(identity: RequestIdentity, opts: IdentityMetaOptions): MetaOptions {
+  const now = Date.now();
+  const src = opts.receivedAt ?? identity.receivedAt;
+  const received = src === undefined ? now : new Date(src).getTime();
+  return {
+    request: {
+      id: identity.id,
+      parent_id: identity.parentId,
+      trace_id: identity.traceId,
+      reason: identity.reason,
+      device_id: identity.deviceId,
+      session_id: identity.sessionId,
+      received_at: new Date(received).toISOString().replace(/\.\d{3}Z$/, "Z"),
+      duration_ms: Math.max(0, now - received),
+    },
+    cache: null,
+    api_version: opts.apiVersion,
+    locale: opts.locale ?? DEFAULT_LOCALE,
+  };
+}
+
 // ── kind derivation (§5.2; alphabetical, no spaces when mixed) ──────
 
 function isObject(v: unknown): v is Record<string, unknown> {
@@ -76,15 +111,26 @@ export function listKind(kinds: readonly string[]): string {
   return `list<${unique.sort().join(",")}>`;
 }
 
-/** `batch<kind>` from the items' data kinds; `batch<any>` when empty. */
+/**
+ * `batch<kind>` from every item with non-null data (nulls skipped): one
+ * distinct kind -> `batch<kind>`; several -> alphabetical union, no spaces
+ * (`batch<car,user>`); none -> `batch<any>`.
+ */
 export function batchKind(items: readonly { data: unknown }[]): string {
   const kinds = items
     .map((item) => (isObject(item.data) ? (item.data as { kind?: unknown }).kind : undefined))
     .filter((k): k is string => typeof k === "string");
   const unique = [...new Set(kinds)];
   if (unique.length === 0) return "batch<any>";
-  if (unique.length === 1) return `batch<${unique[0]}>`;
   return `batch<${unique.sort().join(",")}>`;
+}
+
+/**
+ * Wrap a bare kind ("user") as `prefix<kind>`; an already-wrapped kind
+ * ("list<user>", "list<any>") passes through unchanged.
+ */
+export function wrapKind(prefix: "list" | "batch", kind: string): string {
+  return kind.startsWith(`${prefix}<`) && kind.endsWith(">") ? kind : `${prefix}<${kind}>`;
 }
 
 // ── problem builder ─────────────────────────────────────────────────
@@ -124,7 +170,7 @@ export interface WriteOptions {
   issues?: Problem[];
   /** Meta overrides (request/cache/api_version/locale). */
   meta?: MetaOptions;
-  /** Override the derived envelope kind (needed for an empty list). */
+  /** Override the derived envelope kind. For list/batch a bare kind ("user") is wrapped as "list<user>" / "batch<user>". */
   kind?: string;
 }
 
@@ -153,6 +199,21 @@ export function one<T extends Resource>(resource: T, opts: WriteOptions = {}): O
   return env;
 }
 
+/** §9: an empty success (DELETE): status 200, kind "empty", data null. */
+export function empty(meta: MetaOptions = {}, opts: Omit<WriteOptions, "meta"> = {}): Envelope<null> {
+  const env: Envelope<null> = {
+    outcome: opts.outcome ?? "success",
+    status: opts.status ?? 200,
+    kind: opts.kind ?? "empty",
+    data: null,
+    pagination: null,
+    issues: opts.issues ?? [],
+    meta: makeMeta(meta),
+  };
+  assertConforming(env);
+  return env;
+}
+
 /** §9: a list response. Kind derives as `list<kind>` (alphabetical when mixed). */
 export function list<T extends Resource>(
   resources: T[],
@@ -162,7 +223,7 @@ export function list<T extends Resource>(
   const env: Envelope<T[]> = {
     outcome: opts.outcome ?? "success",
     status: opts.status ?? 200,
-    kind: opts.kind ?? listKind(resources.map((r) => r.kind)),
+    kind: opts.kind !== undefined ? wrapKind("list", opts.kind) : listKind(resources.map((r) => r.kind)),
     data: resources,
     pagination,
     issues: opts.issues ?? [],
@@ -218,7 +279,7 @@ export function fromBatch<T extends Resource>(
   const env: Envelope<BatchItem<T>[]> = {
     outcome,
     status,
-    kind: opts.kind ?? batchKind(items),
+    kind: opts.kind !== undefined ? wrapKind("batch", opts.kind) : batchKind(items),
     data: items,
     pagination: null,
     issues,
@@ -242,7 +303,7 @@ export function failure(
     throw new Error('§6: a failure envelope requires at least one issue with severity "error".');
   }
   const firstError = items.find((p) => p.severity === "error") as Problem;
-  const status = opts.status ?? firstError.status;
+  const status = opts.status ?? firstError.status ?? 500;
   if (status < 400 || status > 599) {
     throw new Error(`§6: a failure envelope requires a 4xx/5xx status, got ${status}.`);
   }

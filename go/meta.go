@@ -1,5 +1,10 @@
 package apicore
 
+import (
+	"net/http"
+	"time"
+)
+
 // RequestMeta is the request identity for log collation and tracing.
 // Optional fields are omitted when unset; id, received_at and duration_ms
 // are always encoded. See SPEC.md sections 12.3 and 15.
@@ -47,4 +52,38 @@ type Meta struct {
 	Cache      *CacheMeta  `json:"cache"`
 	APIVersion string      `json:"api_version"`
 	Locale     string      `json:"locale"`
+}
+
+// MetaOption customizes MetaFromRequest.
+type MetaOption func(*Meta)
+
+// WithLocale sets meta.locale (default "en").
+func WithLocale(locale string) MetaOption { return func(m *Meta) { m.Locale = locale } }
+
+// MetaFromRequest builds the full Meta for a request from the identity the
+// RequestIDMiddleware attached: request.{id,parent_id,trace_id,reason,
+// device_id,session_id}, received_at (RFC 3339 UTC) and duration_ms
+// computed at call time. api_version is required, locale defaults to "en"
+// and cache is null. Without the middleware the identity is empty (the
+// builders then stamp a fresh id) and the clock starts at the call.
+func MetaFromRequest(r *http.Request, apiVersion string, opts ...MetaOption) Meta {
+	var id Identity
+	start := time.Now()
+	if r != nil {
+		id, _ = FromContext(r.Context())
+		if s, ok := StartFromContext(r.Context()); ok {
+			start = s
+		} else if !id.ReceivedAt.IsZero() {
+			start = id.ReceivedAt
+		}
+	}
+	m := Meta{
+		Request:    IdentityToRequestMeta(id, time.Since(start).Milliseconds(), start),
+		APIVersion: apiVersion,
+		Locale:     "en",
+	}
+	for _, opt := range opts {
+		opt(&m)
+	}
+	return m
 }

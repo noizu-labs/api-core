@@ -13,7 +13,8 @@
 //
 //	kinds follow SPEC.md section 5.2; unknown codes error
 //
-// refreshed: 2026-12-16 api-core-0.1.0-go-cycle0
+// refreshed: 2026-12-17 api-core-0.2.0-go
+
 package apicore
 
 import (
@@ -40,7 +41,9 @@ type Option func(*options)
 // success/partial and 500 for failure.
 func WithStatus(s int) Option { return func(o *options) { o.status = &s } }
 
-// WithKind overrides the derived envelope kind.
+// WithKind overrides the derived envelope kind. For List, Batch and
+// FromBatch a bare kind ("user") is wrapped ("list<user>", "batch<user>");
+// an already-wrapped kind ("list<any>") passes through unchanged.
 func WithKind(k string) Option { return func(o *options) { o.kind = &k } }
 
 // WithPagination sets the pagination object (lists only).
@@ -179,17 +182,37 @@ func uniqueSorted(kinds []string) []string {
 	return out
 }
 
+// wrapKind wraps a bare kind ("user") as prefix<kind>; a kind that is
+// already wrapped (contains "<") passes through unchanged. An empty kind
+// becomes prefix<any>.
+func wrapKind(prefix, k string) string {
+	if k == "" {
+		return prefix + "<any>"
+	}
+	if strings.Contains(k, "<") {
+		return k
+	}
+	return prefix + "<" + k + ">"
+}
+
 // listKind builds a list envelope kind. An empty or unknown element list is
 // list<any> unless WithKind overrides it. See SPEC.md section 5.2.
 func listKind(o *options, items any) (string, error) {
 	if o.kind != nil {
-		return *o.kind, nil
+		return wrapKind("list", *o.kind), nil
 	}
 	kinds, ok := kindsOfList(items)
 	if !ok || len(kinds) == 0 {
 		return "list<any>", nil
 	}
 	return "list<" + strings.Join(kinds, ",") + ">", nil
+}
+
+// Empty builds the envelope for a response with no resource, such as a
+// DELETE: success, status 200 (override with WithStatus), kind "empty",
+// data null, no pagination and no issues.
+func Empty(opts ...Option) (Envelope, error) {
+	return finishEnvelope(applyOptions(opts), OutcomeSuccess, 200, "empty", nil, nil), nil
 }
 
 // One builds a one-resource envelope. The kind is derived from the resource
@@ -220,6 +243,7 @@ func List(items any, page *Page, opts ...Option) (Envelope, error) {
 		return Envelope{}, err
 	}
 	o.pagination = page
+	o.kind = nil // kind is already resolved (and wrapped) above
 	return finishEnvelope(o, OutcomeSuccess, 200, kind, items, nil), nil
 }
 
@@ -243,8 +267,8 @@ func Partial(kind string, data any, issues []Problem, opts ...Option) (Envelope,
 	return finishEnvelope(applyOptions(opts), OutcomePartial, 200, kind, data, issues), nil
 }
 
-// Failure builds a failure envelope (status 500 unless WithStatus; the
-// status must be 4xx or 5xx). data must be nil: a failure carries no data.
+// Failure builds a failure envelope. The status is WithStatus when given,
+// else the first error-severity issue's status, else 500. data must be nil: a failure carries no data.
 // It requires at least one error-severity issue. See SPEC.md section 6.
 func Failure(kind string, data any, issues []Problem, opts ...Option) (Envelope, error) {
 	if data != nil {
@@ -257,6 +281,16 @@ func Failure(kind string, data any, issues []Problem, opts ...Option) (Envelope,
 	status := 500
 	if o.status != nil {
 		status = *o.status
+	} else {
+		// No explicit status: use the first error-severity issue's status.
+		for _, p := range issues {
+			if p.Severity == SeverityError {
+				if p.Status > 0 {
+					status = p.Status
+				}
+				break
+			}
+		}
 	}
 	return finishEnvelope(o, OutcomeFailure, status, kind, nil, issues), nil
 }
@@ -289,26 +323,23 @@ func FromBatch(items []BatchItem, opts ...Option) (Envelope, error) {
 	failed := 0
 	total := len(items)
 	statusSet := make(map[int]bool)
-	kind := ""
+	var kinds []string
 	for _, item := range items {
 		if item.Outcome == ItemOutcomeFailure {
 			failed++
 		}
 		statusSet[item.Status] = true
-		if kind == "" {
+		// Kinds come from every item that carries data; failed items
+		// (data null) are skipped. Mixed kinds are the sorted union.
+		if item.Data != nil {
 			if k, ok := kindOfResource(item.Data); ok {
-				kind = k
+				kinds = append(kinds, k)
 			}
 		}
 	}
+	kind := strings.Join(uniqueSorted(kinds), ",")
 	if o.kind != nil {
 		kind = *o.kind
-	}
-	// Unknown element kinds fall back to "any", mirroring listKind's
-	// "list<any>" (SPEC.md section 5.2) — an all-failed batch usually has
-	// no item data to derive from.
-	if kind == "" {
-		kind = "any"
 	}
 
 	issues := []Problem{}
@@ -338,7 +369,8 @@ func FromBatch(items []BatchItem, opts ...Option) (Envelope, error) {
 	if o.status != nil {
 		status = *o.status
 	}
-	return finishEnvelope(o, outcome, status, "batch<"+kind+">", data, issues), nil
+	o.kind = nil // kind is resolved (and wrapped) here
+	return finishEnvelope(o, outcome, status, wrapKind("batch", kind), data, issues), nil
 }
 
 // partialFailureProblem builds the batch.partial_failure problem with the

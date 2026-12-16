@@ -10,6 +10,10 @@ defmodule NoizuApiCore.Plug.Request do
       conn.assigns.api_core_request    #=> %{id:, parent_id:, trace_id:,
       #=>                                  reason:, device_id:, session_id:}
       conn.assigns.api_core_traceparent #=> "00-<32hex>-<16hex>-01"
+      conn.assigns.api_core_received_at #=> DateTime (UTC) the request arrived
+      conn.assigns.api_core_started_at  #=> System.monotonic_time(:millisecond)
+
+  The last two feed `NoizuApiCore.Build.meta/2` (`received_at`, `duration_ms`).
 
   Procedure (section 12.2):
 
@@ -73,6 +77,8 @@ defmodule NoizuApiCore.Plug.Request do
     conn
     |> assign(:api_core_request, request)
     |> assign(:api_core_traceparent, traceparent)
+    |> assign(:api_core_received_at, DateTime.utc_now())
+    |> assign(:api_core_started_at, System.monotonic_time(:millisecond))
     |> register_before_send(fn c ->
       c
       |> put_resp_header("x-request-id", id)

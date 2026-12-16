@@ -1,6 +1,6 @@
 {
   "name": "@noizu/api-core",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Reference TypeScript implementation of the Noizu API Response Format (SPEC.md): envelope types, builders, error-code catalog and validators.",
   "license": "MIT",
   "type": "module",

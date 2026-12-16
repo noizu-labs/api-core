@@ -21,6 +21,8 @@ export interface EnvelopeInit {
   retryAfter?: number | string;
   /** Overrides the `Deprecation` date (section 14). */
   deprecation?: string;
+  /** Methods for the `Allow` header on a 405 response, emitted as "GET, POST". */
+  allow?: string[];
 }
 
 const VARY = "Accept, Accept-Language, Authorization";
@@ -73,6 +75,8 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
   const location = init.location;
   if (location !== undefined) headers.set("location", location);
 
+  if (init.allow !== undefined && init.allow.length > 0) headers.set("allow", init.allow.join(", "));
+
   const retryAfter =
     init.retryAfter ?? envelope.issues.find((p) => p.retry_after_s !== undefined)?.retry_after_s;
   if (retryAfter !== undefined) headers.set("retry-after", String(retryAfter));
@@ -85,6 +89,34 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
   }
 
   return new Response(JSON.stringify(envelope), { status: envelope.status, headers });
+}
+
+const quoteEtag = (v: string): string => (/^(W\/)?"/.test(v) ? v : `"${v}"`);
+
+/**
+ * True when an `If-None-Match` value matches `version`: handles `*`, comma
+ * lists, the `W/` weak prefix and surrounding quotes.
+ */
+export function etagMatches(ifNoneMatch: string | null | undefined, version: string): boolean {
+  if (ifNoneMatch === null || ifNoneMatch === undefined) return false;
+  return ifNoneMatch.split(",").some((raw) => {
+    const t = raw.trim().replace(/^W\//, "");
+    if (t === "") return false;
+    if (t === "*") return true;
+    return t.replace(/^"(.*)"$/, "$1") === version;
+  });
+}
+
+/**
+ * A 304 Not Modified Response: no body, no Content-Type; headers `ETag`
+ * (quoted), `X-Request-Id` and the same `Vary` as the envelope responses.
+ */
+export function notModifiedResponse(etag: string, opts: { requestId?: string } = {}): Response {
+  const headers = new Headers();
+  headers.set("etag", quoteEtag(etag));
+  headers.set("vary", VARY);
+  if (opts.requestId) headers.set("x-request-id", opts.requestId);
+  return new Response(null, { status: 304, headers });
 }
 
 /**

@@ -20,6 +20,21 @@ go get github.com/noizu-labs/api-core/go
 # Elixir (mix.exs): {:noizu_api_core, "~> 0.1.0"}
 ```
 
+### Go: versions, tags and vendoring
+
+The Go module lives in the `go/` subdirectory, so its release tags carry that
+prefix: `go/v0.2.0` is consumed as version `v0.2.0`.
+
+```sh
+go get github.com/noizu-labs/api-core/go@v0.2.0
+go mod vendor            # works out of the box: stdlib-only, zero transitive deps
+go build -mod=vendor ./...
+```
+
+The module is public and served by `proxy.golang.org` / `sum.golang.org`, so no
+`GOPRIVATE` setting or token is needed. Vendoring copies a single package
+(`github.com/noizu-labs/api-core/go`) plus the repo LICENSE.
+
 ## Usage
 
 ### TypeScript

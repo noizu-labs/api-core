@@ -12,7 +12,6 @@ import (
 	"strconv"
 	"strings"
 	"sync"
-	"time"
 
 	apicore "github.com/noizu-labs/api-core/go"
 )
@@ -62,19 +61,7 @@ func newID() string {
 	return "u_" + string(b)
 }
 
-// metaFor builds meta from the identity the middleware attached to the request.
-func metaFor(r *http.Request) apicore.Meta {
-	id, _ := apicore.FromContext(r.Context())
-	start, ok := apicore.StartFromContext(r.Context())
-	if !ok {
-		start = time.Now()
-	}
-	return apicore.Meta{
-		Request:    apicore.IdentityToRequestMeta(id, time.Since(start).Milliseconds(), start),
-		APIVersion: apiVersion,
-		Locale:     "en",
-	}
-}
+func metaFor(r *http.Request) apicore.Meta { return apicore.MetaFromRequest(r, apiVersion) }
 
 func send(w http.ResponseWriter, r *http.Request, env apicore.Envelope, err error, opts ...apicore.WriteOption) {
 	if err != nil {
@@ -95,8 +82,13 @@ func problem(code string, opts ...apicore.ProblemOption) apicore.Problem {
 }
 
 func fail(w http.ResponseWriter, r *http.Request, issues ...apicore.Problem) {
-	env, err := apicore.Failure("error", nil, issues, apicore.WithStatus(issues[0].Status), apicore.WithMeta(metaFor(r)))
+	env, err := apicore.Failure("error", nil, issues, apicore.WithMeta(metaFor(r)))
 	send(w, r, env, err)
+}
+
+func failWith(w http.ResponseWriter, r *http.Request, issue apicore.Problem, opts ...apicore.WriteOption) {
+	env, err := apicore.Failure("error", nil, []apicore.Problem{issue}, apicore.WithMeta(metaFor(r)))
+	send(w, r, env, err, opts...)
 }
 
 func strArg(s string) apicore.Arg { return apicore.Arg{Raw: s} }
@@ -107,9 +99,8 @@ func (s *server) notFound(w http.ResponseWriter, r *http.Request) {
 	fail(w, r, problem("not_found.resource", apicore.WithMessage("resource not found")))
 }
 
-func methodNotAllowed(w http.ResponseWriter, r *http.Request, allow string) {
-	w.Header().Set("Allow", allow)
-	fail(w, r, problem("request.method_not_allowed", apicore.WithMessage("method "+r.Method+" not allowed")))
+func methodNotAllowed(w http.ResponseWriter, r *http.Request, allow ...string) {
+	failWith(w, r, problem("request.method_not_allowed", apicore.WithMessage("method "+r.Method+" not allowed")), apicore.WithAllow(allow...))
 }
 
 func malformed(w http.ResponseWriter, r *http.Request, msg string, opts ...apicore.ProblemOption) {
@@ -150,7 +141,7 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 	case http.MethodPost:
 		s.create(w, r)
 	default:
-		methodNotAllowed(w, r, "GET, POST")
+		methodNotAllowed(w, r, "GET", "POST")
 	}
 }
 
@@ -197,7 +188,7 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 		c := encodeCursor(max(offset-limit, 0))
 		page.Prev = &c
 	}
-	env, err := apicore.List(items, page, apicore.WithKind("list<user>"), apicore.WithMeta(metaFor(r)))
+	env, err := apicore.List(items, page, apicore.WithKind("user"), apicore.WithMeta(metaFor(r)))
 	send(w, r, env, err)
 }
 
@@ -218,10 +209,8 @@ func (s *server) one(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		etag := `"` + found.Version + `"`
-		if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
-			w.Header().Set("ETag", etag)
-			w.WriteHeader(http.StatusNotModified)
+		if apicore.ETagMatches(r.Header.Get("If-None-Match"), found.Version) {
+			apicore.WriteNotModified(w, r, found.Version)
 			return
 		}
 		env, err := apicore.One(found.resource(), apicore.WithMeta(metaFor(r)))
@@ -242,21 +231,11 @@ func (s *server) one(w http.ResponseWriter, r *http.Request) {
 			s.notFound(w, r)
 			return
 		}
-		env, err := apicore.Success("empty", nil, nil, apicore.WithMeta(metaFor(r)))
+		env, err := apicore.Empty(apicore.WithMeta(metaFor(r)))
 		send(w, r, env, err)
 	default:
-		methodNotAllowed(w, r, "GET, DELETE")
+		methodNotAllowed(w, r, "GET", "DELETE")
 	}
-}
-
-func etagMatches(header, etag string) bool {
-	for _, p := range strings.Split(header, ",") {
-		p = strings.TrimPrefix(strings.TrimSpace(p), "W/")
-		if p == "*" || p == etag {
-			return true
-		}
-	}
-	return false
 }
 
 type input struct {
@@ -337,7 +316,7 @@ func (s *server) batchCreate(w http.ResponseWriter, r *http.Request) {
 		}
 		items = append(items, apicore.BatchItem{Index: i, Outcome: apicore.ItemOutcomeSuccess, Status: 201, Data: u.resource(), Issues: []apicore.Problem{}})
 	}
-	env, err := apicore.FromBatch(items, apicore.WithKind("batch<user>"), apicore.WithMeta(metaFor(r)))
+	env, err := apicore.FromBatch(items, apicore.WithMeta(metaFor(r)))
 	send(w, r, env, err)
 }
 
