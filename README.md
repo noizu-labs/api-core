@@ -54,3 +54,9 @@ def render(conn, _opts) do
   NoizuApiCore.Plug.Render.render(conn, envelope)
 end
 ```
+
+## Demos
+
+`demo/` holds a TypeScript, Go and Elixir server that each consume these libraries
+and serve the same small `user` API. Contract: `demo/README.md`. Check any of them
+with `demo/smoke.sh http://localhost:<port>`.
