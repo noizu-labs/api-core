@@ -1,0 +1,48 @@
+{
+  "outcome": "partial",
+  "status": 200,
+  "kind": "batch<user>",
+  "data": [
+    {
+      "index": 0, "outcome": "success", "status": 201,
+      "data": { "kind": "user", "id": "u_1aB2c", "version": "1" },
+      "issues": []
+    },
+    {
+      "index": 1, "outcome": "failure", "status": 409,
+      "data": null,
+      "issues": [
+        {
+          "type": "conflict.duplicate",
+          "code": "conflict.duplicate", "category": "conflict", "severity": "error", "status": 409,
+          "title": "Already exists",
+          "message": "A user with this email already exists",
+          "args": { "field": "email" }, "pointer": "/1/email",
+          "retryable": false, "index": 1
+        }
+      ]
+    }
+  ],
+  "pagination": null,
+  "issues": [
+    {
+      "type": "batch.partial_failure",
+      "code": "batch.partial_failure", "category": "batch", "severity": "error", "status": 200,
+      "title": "Some items failed",
+      "message": "1 of 2 items failed",
+      "template": "{failed, number} of {total, number} items failed",
+      "args": { "failed": 1, "total": 2 },
+      "retryable": false
+    }
+  ],
+  "meta": {
+    "request": { "id": "3Yt8nWq5RbCm", "received_at": "2026-12-16T07:40:22Z", "duration_ms": 47 },
+    "cache": {
+      "status": "bypass", "layer": "redis",
+      "stored_at": "2026-12-16T07:40:22Z", "expires_at": null, "ttl_s": null, "age_s": 0,
+      "invalidation": [], "origin_request_id": "3Yt8nWq5RbCm"
+    },
+    "api_version": "2026-12-01",
+    "locale": "en"
+  }
+}

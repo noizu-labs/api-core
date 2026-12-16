@@ -1,0 +1,14 @@
+{
+  "missing-field.json": {
+    "expect": "reject",
+    "reason": "SPEC.md section 4: every envelope must include all seven top-level fields (outcome, status, kind, data, pagination, issues, meta). This body omits the required `issues` field. Section 3 rule 2: always include all top-level envelope fields."
+  },
+  "outcome-status-mismatch.json": {
+    "expect": "reject",
+    "reason": "SPEC.md section 6: a `failure` outcome requires HTTP status 4xx or 5xx. This body has outcome \"failure\" with status 200, contradicting the section 6 outcome/status table (and section 10.2's shared-status rule for batches)."
+  },
+  "pii-in-args.json": {
+    "expect": "reject",
+    "reason": "SPEC.md section 7.5: problem objects must not contain personal data values in message, template, args or args.debug. This body carries a raw email value in `args.value` and in `message`, violating section 3 rule 9 and section 7.5 rules 1 and 5 (the value must be a `redacted` arg or a `ref` arg, and the message must omit the value)."
+  }
+}

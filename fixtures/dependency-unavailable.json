@@ -1,0 +1,32 @@
+{
+  "outcome": "failure",
+  "status": 503,
+  "kind": "error",
+  "data": null,
+  "pagination": null,
+  "issues": [
+    {
+      "type": "dependency.unavailable",
+      "code": "dependency.unavailable",
+      "category": "dependency",
+      "severity": "error",
+      "status": 503,
+      "title": "Service temporarily unavailable",
+      "message": "The service is temporarily unavailable. Try again in 30 seconds.",
+      "template": "The service is temporarily unavailable. Try again in {seconds, plural, one {# second} other {# seconds}}.",
+      "args": { "seconds": 30 },
+      "retryable": true,
+      "retry_after_s": 30
+    }
+  ],
+  "meta": {
+    "request": { "id": "8Rk2mVx7QpLw", "received_at": "2026-12-16T07:39:05Z", "duration_ms": 2874 },
+    "cache": {
+      "status": "bypass", "layer": "redis",
+      "stored_at": "2026-12-16T07:39:05Z", "expires_at": null, "ttl_s": null, "age_s": 0,
+      "invalidation": [], "origin_request_id": "8Rk2mVx7QpLw"
+    },
+    "api_version": "2026-12-01",
+    "locale": "en"
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "outcome": "failure",
+  "status": 422,
+  "kind": "error",
+  "data": null,
+  "pagination": null,
+  "issues": [
+    {
+      "type": "validation.too_long",
+      "code": "validation.too_long",
+      "category": "validation",
+      "severity": "error",
+      "status": 422,
+      "title": "Invalid input",
+      "message": "name must be at most 64 characters",
+      "template": "{field} must be at most {max, number} characters",
+      "args": { "field": "name", "max": 64 },
+      "pointer": "/name",
+      "retryable": false
+    }
+  ],
+  "meta": {
+    "request": { "id": "9Tr3kLm1QaZx", "received_at": "2026-12-16T07:38:10Z", "duration_ms": 4 },
+    "cache": null,
+    "api_version": "2026-12-01",
+    "locale": "en"
+  }
+}

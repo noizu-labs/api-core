@@ -1,0 +1,14 @@
+{
+  "type": "validation.too_long",
+  "code": "validation.too_long",
+  "category": "validation",
+  "severity": "error",
+  "status": 422,
+  "title": "Invalid input",
+  "detail": "name must be at most 64 characters",
+  "message": "name must be at most 64 characters",
+  "args": { "field": "name", "max": 64 },
+  "pointer": "/name",
+  "retryable": false,
+  "request_id": "9Tr3kLm1QaZx"
+}

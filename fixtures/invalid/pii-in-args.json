@@ -1,0 +1,27 @@
+{
+  "outcome": "failure",
+  "status": 409,
+  "kind": "error",
+  "data": null,
+  "pagination": null,
+  "issues": [
+    {
+      "type": "conflict.duplicate",
+      "code": "conflict.duplicate",
+      "category": "conflict",
+      "severity": "error",
+      "status": 409,
+      "title": "Already exists",
+      "message": "A user with the email ada@example.com already exists",
+      "args": { "field": "email", "value": "ada@example.com" },
+      "pointer": "/email",
+      "retryable": false
+    }
+  ],
+  "meta": {
+    "request": { "id": "5Qw7nTz2KcB4", "received_at": "2026-12-16T07:41:03Z", "duration_ms": 9 },
+    "cache": null,
+    "api_version": "2026-12-01",
+    "locale": "en"
+  }
+}

@@ -1,0 +1,189 @@
+{
+  "$schema_note": "Single source of truth for the api-core error-code catalog. Transcribed from SPEC.md (repo root). Every code string below is named literally in the spec. default_status: HTTP status per SPEC.md section 8 table (by 'Situation' row), or per the section that names the code for codes absent from the section 8 table (section 11.3 rule 3: 400 for request.invalid_cursor and request.cursor_mismatch; section 11.5 reject mode: 422 for request.anchor_excluded; section 16.4 example: 200 for batch.partial_failure). retryable: per the section 8 'Retryable' column; null ONLY for internal.error, which section 8 marks 'Maybe'. title: short generic English title; where the spec shows a title in a section 14.3/16 example body, that title is used verbatim (validation.too_long 'Invalid input' from 16.2/14.3, conflict.invalid_state 'Operation not allowed' from 16.5, conflict.duplicate 'Already exists' from 16.4, dependency.unavailable 'Service temporarily unavailable' from 16.3, batch.partial_failure 'Some items failed' from 16.4); all other titles are derived from the section 8 'Situation' column or the naming section's situation text. template: ICU MessageFormat source; populated ONLY where the spec itself shows a template string in a section 16 / 7.4 example, otherwise null. Codes are ordered by category in the section 15 ErrorCategory order, then alphabetically.",
+  "codes": [
+    {
+      "code": "request.malformed",
+      "category": "request",
+      "default_status": 400,
+      "retryable": false,
+      "title": "Invalid syntax",
+      "template": null
+    },
+    {
+      "code": "request.method_not_allowed",
+      "category": "request",
+      "default_status": 405,
+      "retryable": false,
+      "title": "Method not allowed",
+      "template": null
+    },
+    {
+      "code": "request.unsupported_media_type",
+      "category": "request",
+      "default_status": 415,
+      "retryable": false,
+      "title": "Unsupported media type",
+      "template": null
+    },
+    {
+      "code": "request.precondition_required",
+      "category": "request",
+      "default_status": 428,
+      "retryable": false,
+      "title": "Precondition required",
+      "template": null
+    },
+    {
+      "code": "request.invalid_cursor",
+      "category": "request",
+      "default_status": 400,
+      "retryable": false,
+      "title": "Invalid cursor",
+      "template": null
+    },
+    {
+      "code": "request.cursor_mismatch",
+      "category": "request",
+      "default_status": 400,
+      "retryable": false,
+      "title": "Cursor mismatch",
+      "template": null
+    },
+    {
+      "code": "request.anchor_excluded",
+      "category": "request",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Anchor does not match the filter",
+      "template": null
+    },
+    {
+      "code": "validation.required",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid field value",
+      "template": null
+    },
+    {
+      "code": "validation.too_long",
+      "category": "validation",
+      "default_status": 422,
+      "retryable": false,
+      "title": "Invalid input",
+      "template": "{field} must be at most {max, number} characters"
+    },
+    {
+      "code": "auth.token_expired",
+      "category": "auth",
+      "default_status": 401,
+      "retryable": false,
+      "title": "Invalid credentials",
+      "template": null
+    },
+    {
+      "code": "permission.denied",
+      "category": "permission",
+      "default_status": 403,
+      "retryable": false,
+      "title": "Permission denied",
+      "template": null
+    },
+    {
+      "code": "not_found.resource",
+      "category": "not_found",
+      "default_status": 404,
+      "retryable": false,
+      "title": "Resource not found",
+      "template": null
+    },
+    {
+      "code": "not_found.gone",
+      "category": "not_found",
+      "default_status": 410,
+      "retryable": false,
+      "title": "Resource permanently deleted",
+      "template": null
+    },
+    {
+      "code": "conflict.invalid_state",
+      "category": "conflict",
+      "default_status": 409,
+      "retryable": false,
+      "title": "Operation not allowed",
+      "template": "You cannot {action} an order with the status {state}"
+    },
+    {
+      "code": "conflict.duplicate",
+      "category": "conflict",
+      "default_status": 409,
+      "retryable": false,
+      "title": "Already exists",
+      "template": null
+    },
+    {
+      "code": "conflict.version_mismatch",
+      "category": "conflict",
+      "default_status": 412,
+      "retryable": false,
+      "title": "Version mismatch",
+      "template": null
+    },
+    {
+      "code": "rate_limit.exceeded",
+      "category": "rate_limit",
+      "default_status": 429,
+      "retryable": true,
+      "title": "Too many requests",
+      "template": null
+    },
+    {
+      "code": "dependency.bad_response",
+      "category": "dependency",
+      "default_status": 502,
+      "retryable": true,
+      "title": "Upstream bad response",
+      "template": null
+    },
+    {
+      "code": "dependency.unavailable",
+      "category": "dependency",
+      "default_status": 503,
+      "retryable": true,
+      "title": "Service temporarily unavailable",
+      "template": "The service is temporarily unavailable. Try again in {seconds, plural, one {# second} other {# seconds}}."
+    },
+    {
+      "code": "dependency.timeout",
+      "category": "dependency",
+      "default_status": 504,
+      "retryable": true,
+      "title": "Upstream timeout",
+      "template": null
+    },
+    {
+      "code": "internal.error",
+      "category": "internal",
+      "default_status": 500,
+      "retryable": null,
+      "title": "Internal error",
+      "template": null
+    },
+    {
+      "code": "internal.maintenance",
+      "category": "internal",
+      "default_status": 503,
+      "retryable": true,
+      "title": "Service in maintenance",
+      "template": null
+    },
+    {
+      "code": "batch.partial_failure",
+      "category": "batch",
+      "default_status": 200,
+      "retryable": false,
+      "title": "Some items failed",
+      "template": "{failed, number} of {total, number} items failed"
+    }
+  ]
+}

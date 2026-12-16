@@ -1,0 +1,23 @@
+{
+  "outcome": "success",
+  "status": 200,
+  "kind": "list<user>",
+  "data": [
+    { "kind": "user", "ref": "ref.user.u_8Hk2p", "version": "17", "name": "Ada" }
+  ],
+  "pagination": {
+    "limit": 50, "has_next": true, "has_prev": false,
+    "next": "c1.eyJrIjoi...", "prev": null, "self": "c1.eyJzIjoi..."
+  },
+  "issues": [],
+  "meta": {
+    "request": { "id": "7Xq9mPz2KcB4", "received_at": "2026-12-16T07:37:00Z", "duration_ms": 12 },
+    "cache": {
+      "status": "hit", "layer": "redis",
+      "stored_at": "2026-12-16T07:30:02Z", "expires_at": null, "ttl_s": null, "age_s": 418,
+      "invalidation": ["vtag"], "origin_request_id": "4bLm8QwTz9Rd"
+    },
+    "api_version": "2026-12-01",
+    "locale": "en"
+  }
+}
