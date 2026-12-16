@@ -11,6 +11,9 @@
 import type { Envelope } from "./envelope.js";
 import type { Problem, Resource } from "./index.js";
 import type { HeaderSource } from "./requestid.js";
+import { emitStop } from "./observer.js";
+import { linkHeader } from "./cursor.js";
+import { cdnTagHeader, type CdnTagHeader } from "./cache.js";
 
 /** Extra header overrides a route handler can force onto the response. */
 export interface EnvelopeInit {
@@ -23,6 +26,18 @@ export interface EnvelopeInit {
   deprecation?: string;
   /** Methods for the `Allow` header on a 405 response, emitted as "GET, POST". */
   allow?: string[];
+  /**
+   * Emit an RFC 8288 `Link` header (rel next/prev) for a list envelope, built
+   * from `pagination` against this base URL (contract 1.5).
+   */
+  linkBaseUrl?: string;
+  /**
+   * Versioned cache tags (`entity:id@v<n>`) to publish to the CDN as unversioned
+   * tags. Sent even when vtags are not shown in the body (SPEC 13.2).
+   */
+  vtags?: readonly string[];
+  /** Header carrying the CDN tags: `Surrogate-Key` (default, space-separated) or `Cache-Tag` (comma-separated). */
+  cdnTagHeader?: CdnTagHeader;
 }
 
 const VARY = "Accept, Accept-Language, Authorization";
@@ -88,7 +103,39 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
     headers.set("deprecation", String(deprecation));
   }
 
+  if (init.linkBaseUrl !== undefined && envelope.pagination) {
+    const link = linkHeader(init.linkBaseUrl, envelope.pagination);
+    if (link !== "") headers.set("link", link);
+  }
+  if (init.vtags !== undefined && init.vtags.length > 0) {
+    const [name, value] = cdnTagHeader(init.vtags, init.cdnTagHeader);
+    if (value !== "") headers.set(name, value);
+  }
+
+  fireStop(envelope);
   return new Response(JSON.stringify(envelope), { status: envelope.status, headers });
+}
+
+/** Observer stop event (contract 5); fires at most once per request id. */
+function fireStop(envelope: Envelope<unknown>, request?: AcceptSource): void {
+  const req = request instanceof Request ? request : undefined;
+  emitStop(
+    envelope.meta?.request?.id ?? "",
+    {
+      status: envelope.status,
+      outcome: envelope.outcome,
+      kind: envelope.kind,
+      codes: envelope.issues.map((p) => p.code),
+      durationMs: envelope.meta?.request?.duration_ms ?? 0,
+    },
+    {
+      parent_id: envelope.meta?.request?.parent_id ?? null,
+      trace_id: envelope.meta?.request?.trace_id ?? "",
+      method: req?.method ?? "",
+      path: req ? new URL(req.url).pathname : "",
+      received_at: envelope.meta?.request?.received_at ?? "",
+    },
+  );
 }
 
 const quoteEtag = (v: string): string => (/^(W\/)?"/.test(v) ? v : `"${v}"`);
@@ -165,5 +212,10 @@ export function respond(
   envelope: Envelope<unknown>,
   init: EnvelopeInit = {},
 ): Response {
-  return negotiateProblem(request, envelope) ?? envelopeResponse(envelope, init);
+  const problemResponse = negotiateProblem(request, envelope);
+  if (problemResponse !== null) {
+    fireStop(envelope, request);
+    return problemResponse;
+  }
+  return envelopeResponse(envelope, init);
 }

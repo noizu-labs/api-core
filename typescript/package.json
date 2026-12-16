@@ -1,6 +1,6 @@
 {
   "name": "@noizu/api-core",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Reference TypeScript implementation of the Noizu API Response Format (SPEC.md): envelope types, builders, error-code catalog and validators.",
   "license": "MIT",
   "type": "module",
@@ -11,6 +11,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./node": {
+      "types": "./dist/node.d.ts",
+      "import": "./dist/node.js"
     }
   },
   "files": [
@@ -25,6 +29,6 @@
   "devDependencies": {
     "@types/node": "^20.14.0",
     "typescript": "^5.5.4",
-    "vitest": "^2.1.9"
+    "vitest": "^4.1.12"
   }
 }

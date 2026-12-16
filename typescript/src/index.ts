@@ -7,7 +7,7 @@ import type { Meta, RequestMeta, CacheMeta } from "./meta.js";
 import type { MetaOptions, IdentityMetaOptions } from "./build.js";
 import type { BatchItem } from "./batch.js";
 
-export const VERSION = "0.2.0";
+export const VERSION = "0.3.0";
 
 // §15 reference types.
 export type { Outcome, Envelope, One, Many, Batch };
@@ -74,3 +74,31 @@ export {
   asProblem,
   asRequestMeta,
 } from "./validate.js";
+
+// 0.3.0 — cursor codec, filter hash, page params, Link header (contract 1).
+export { createCursorCodec, cursorProblem, filterHash, parsePageParams, pageParamsProblem, linkHeader } from "./cursor.js";
+export type {
+  Cursor, CursorScalar, CursorErrorCode, CursorDecodeResult, CursorCodec, CursorCodecOptions,
+  QueryParams, PageParamsOptions, PageParamsResult,
+} from "./cursor.js";
+
+// 0.3.0 — outbound request-id propagation (contract 2.2). The AsyncLocalStorage
+// half is in the separate "@noizu/api-core/node" entry.
+export { propagationHeaders } from "./propagation.js";
+
+// 0.3.0 — errors to issues (contract 3).
+export { ApiError, registerError, problemFromError, failureFromError, fieldIssue } from "./errors.js";
+
+// 0.3.0 — cache metadata (contract 4).
+export {
+  aggregateCache, itemCache, withItemCache, cacheDiagnostics,
+  formatVtag, parseVtag, surrogateKeys, cdnTagHeader,
+} from "./cache.js";
+export type {
+  CacheEntry, CacheStatus, CacheInvalidation, AggregateCacheOptions,
+  CacheDiagnostics, CacheDiagnosticsOptions, Vtag, CdnTagHeader,
+} from "./cache.js";
+
+// 0.3.0 — observer hooks (contract 5).
+export { addObserver } from "./observer.js";
+export type { Observer, RequestEvent, RequestStartEvent, RequestStopEvent } from "./observer.js";

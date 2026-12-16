@@ -8,6 +8,8 @@
 // section 12 footnote 2); all echoed caller strings are control-char-stripped
 // and capped at 128 characters (section 12.4).
 
+import { emitStart } from "./observer.js";
+
 /** Base62 alphabet for request IDs (section 12.1 example: `7Xq9mPz2KcB4`). */
 const ALPHABET = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789";
 
@@ -80,7 +82,8 @@ export function parseTraceparent(v: string | undefined | null): Traceparent | nu
   return { traceId: m[1].toLowerCase(), spanId: m[2].toLowerCase(), flags: m[3].toLowerCase() };
 }
 
-function randomHex(bytes: number): string {
+/** @internal Random lowercase hex of `bytes` bytes. */
+export function randomHex(bytes: number): string {
   const buf = new Uint8Array(bytes);
   globalThis.crypto.getRandomValues(buf);
   let out = "";
@@ -126,6 +129,10 @@ export interface RequestIdentity {
 export interface ResolveIdentityOptions {
   /** Whether the caller is trusted (API key with the trusted scope, etc.). */
   trusted: boolean;
+  /** HTTP method, reported on observer events (contract 5). Optional. */
+  method?: string;
+  /** Request path, reported on observer events (contract 5). Optional. */
+  path?: string;
 }
 
 /**
@@ -192,5 +199,13 @@ export function resolveRequestIdentity(
   if (reason !== "") identity.reason = reason;
   if (deviceId !== "") identity.deviceId = deviceId;
   if (sessionId !== "") identity.sessionId = sessionId;
+  emitStart({
+    request_id: identity.id,
+    parent_id: identity.parentId ?? null,
+    trace_id: identity.traceId,
+    method: opts.method ?? "",
+    path: opts.path ?? "",
+    received_at: identity.receivedAt as string,
+  });
   return identity;
 }

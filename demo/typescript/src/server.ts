@@ -4,6 +4,7 @@ import type { IncomingMessage, ServerResponse } from "node:http";
 import {
   one, list, empty, fromBatch, failure, problem, respond, envelopeResponse,
   resolveRequestIdentity, metaFromIdentity, notModifiedResponse, etagMatches, shortId,
+  createCursorCodec, filterHash, parsePageParams, pageParamsProblem, cursorProblem,
 } from "@noizu/api-core";
 import type { Problem, BatchItem, Resource, MetaOptions } from "@noizu/api-core";
 
@@ -16,19 +17,22 @@ function mk(id: string, name: string, email: string): User {
 }
 users.push(mk("u_8Hk2pQ1x", "Ada", "ada@example.com"), mk("u_3Lm9zR2y", "Grace", "grace@example.com"));
 
-const encodeCursor = (o: number) => "c1." + Buffer.from(JSON.stringify({ o })).toString("base64url");
-function decodeCursor(c: string): number | null {
-  if (!c.startsWith("c1.")) return null;
-  try {
-    const v = JSON.parse(Buffer.from(c.slice(3), "base64url").toString("utf8"));
-    return v && typeof v === "object" && Number.isInteger(v.o) && v.o >= 0 ? v.o : null;
-  } catch { return null; }
-}
+// Cursors are the library's signed c1. tokens (contract-0.3 section 1). The demo list has no
+// filters, so the filter hash is the empty-params hash. k[0] is the page's start offset.
+const CURSOR_KEY = process.env.API_CORE_DEMO_CURSOR_KEY ?? "api-core-demo-dev-key-0123456789abcdef-not-for-production";
+const codec = createCursorCodec({ keys: [CURSOR_KEY] });
+const FILTER_HASH = await filterHash({});
 
-type Handler = (req: Request, meta: MetaOptions, params: string[], body: string) => Response;
+const mintCursor = (d: "next" | "prev", id: string, offset: number) =>
+  codec.encode({ d, h: FILTER_HASH, id, k: [offset] });
+
+type Handler = (req: Request, meta: MetaOptions, params: string[], body: string) => Response | Promise<Response>;
 
 const meta = (req: Request): MetaOptions =>
-  metaFromIdentity(resolveRequestIdentity(req.headers, { trusted: false }), { apiVersion: "2026-12-01" });
+  metaFromIdentity(
+    resolveRequestIdentity(req.headers, { trusted: false, method: req.method, path: new URL(req.url).pathname }),
+    { apiVersion: "2026-12-01" },
+  );
 
 const fail = (req: Request, m: MetaOptions, issues: Problem | Problem[]) =>
   respond(req, failure(issues, { meta: m }));
@@ -64,31 +68,33 @@ function create(input: unknown): { user?: User; issues: Problem[] } {
   return { user: u, issues: [] };
 }
 
-const listUsers: Handler = (req, m) => {
+const listUsers: Handler = async (req, m) => {
   const q = new URL(req.url).searchParams;
-  let limit = 20;
-  if (q.has("limit")) {
-    const raw = q.get("limit")!;
-    limit = /^\d+$/.test(raw) ? Number(raw) : 0;
-    if (limit < 1 || limit > 100) {
-      return fail(req, m, problem("request.malformed", { message: "limit must be 1..100", parameter: "limit" }));
-    }
-  }
+  const page = parsePageParams(q, { defaultLimit: 20, maxLimit: 100 });
+  if (!page.ok) return fail(req, m, pageParamsProblem(page));
+  const { limit } = page;
   let offset = 0;
-  if (q.has("after")) {
-    const o = decodeCursor(q.get("after")!);
-    if (o === null) return fail(req, m, problem("request.invalid_cursor", { message: "invalid cursor", parameter: "after" }));
-    offset = o;
+  const token = page.after ?? page.before;
+  if (token !== null) {
+    const dir = page.after !== null ? "next" : "prev";
+    const r = await codec.decode(token, { expectedHash: FILTER_HASH });
+    const pos = r.ok && r.cursor.d === dir && Number.isInteger(r.cursor.k[0]) && (r.cursor.k[0] as number) >= 0 ? (r.cursor.k[0] as number) : null;
+    if (!r.ok) return fail(req, m, cursorProblem(r.code, dir === "next" ? "after" : "before"));
+    if (pos === null) return fail(req, m, cursorProblem("request.invalid_cursor", dir === "next" ? "after" : "before"));
+    // after=<c> starts the page at the cursor; before=<c> ends it just before the cursor.
+    offset = dir === "next" ? pos : Math.max(0, pos - limit);
   }
   const slice = users.slice(offset, offset + limit);
   const hasNext = offset + limit < users.length;
+  const first = slice[0]?.id ?? "";
+  const last = slice[slice.length - 1]?.id ?? "";
   const env = list(slice, {
     limit, has_next: hasNext, has_prev: offset > 0,
-    next: hasNext ? encodeCursor(offset + limit) : null,
-    prev: offset > 0 ? encodeCursor(Math.max(0, offset - limit)) : null,
-    self: encodeCursor(offset),
+    next: hasNext ? await mintCursor("next", last, offset + limit) : null,
+    prev: offset > 0 ? await mintCursor("prev", first, offset) : null,
+    self: await mintCursor("next", first, offset),
   }, { kind: "user", meta: m });
-  return respond(req, env);
+  return respond(req, env, { linkBaseUrl: req.url });
 };
 
 const notFound = (req: Request, m: MetaOptions, msg = "resource not found") =>
@@ -145,14 +151,14 @@ const routes: Route[] = [
   { re: /^\/simulate\/unavailable$/, methods: { GET: unavailable } },
 ];
 
-function handle(req: Request, body: string): Response {
+async function handle(req: Request, body: string): Promise<Response> {
   const m = meta(req);
   const path = new URL(req.url).pathname;
   for (const r of routes) {
     const match = r.re.exec(path);
     if (!match) continue;
     const h = r.methods[req.method];
-    if (h) return h(req, m, match.slice(1).map(decodeURIComponent), body);
+    if (h) return await h(req, m, match.slice(1).map(decodeURIComponent), body);
     return respond(req, failure(problem("request.method_not_allowed", { message: `${req.method} not allowed` }), { meta: m }), {
       allow: Object.keys(r.methods),
     });
@@ -173,7 +179,7 @@ async function bridge(inc: IncomingMessage, out: ServerResponse): Promise<void> 
     method, headers, body: method === "GET" || method === "HEAD" || body === "" ? undefined : body,
   });
   let res: Response;
-  try { res = handle(req, body); } catch (e) {
+  try { res = await handle(req, body); } catch (e) {
     console.error(e);
     res = envelopeResponse(failure(problem("request.malformed", { status: 500, message: "internal error" }), { status: 500 }));
   }
