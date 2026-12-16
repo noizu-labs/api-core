@@ -243,9 +243,12 @@ func CacheDiagnostics(r *http.Request, opts ...DiagnosticsOption) Diagnostics {
 
 // Vtag is a parsed version tag.
 type Vtag struct {
-	Entity  string
-	ID      string
+	Entity string
+	ID     string
+	// Version is the integer version for digit-only versions, 0 for decimal ones.
 	Version int
+	// VersionText is the exact version text (authoritative), e.g. "5" or "1748000000000.1".
+	VersionText string
 }
 
 // FormatVtag renders entity:id@v<version>.
@@ -253,8 +256,24 @@ func FormatVtag(entity, id string, version int) string {
 	return entity + ":" + id + "@v" + strconv.Itoa(version)
 }
 
+// validVtagVersion reports whether s matches [0-9]+(\.[0-9]+)?.
+func validVtagVersion(s string) bool {
+	whole, frac, dot := strings.Cut(s, ".")
+	digits := func(d string) bool { return d != "" && strings.Trim(d, "0123456789") == "" }
+	return digits(whole) && (!dot || digits(frac))
+}
+
+// FormatVtagText renders entity:id@v<versionText> verbatim; versionText must
+// match [0-9]+(\.[0-9]+)? (a decimal version such as "1748000000000.1").
+func FormatVtagText(entity, id, versionText string) (string, error) {
+	if !validVtagVersion(versionText) {
+		return "", fmt.Errorf("apicore: %q is not a vtag version ([0-9]+(.[0-9]+)?)", versionText)
+	}
+	return entity + ":" + id + "@v" + versionText, nil
+}
+
 // ParseVtag splits entity:id@v<version>. The entity is the text before the
-// first ":", the version the digits after the last "@v", the id what lies
+// first ":", the version the text after the last "@v" (digits, optionally "." and more digits), the id what lies
 // between; all three must be present.
 func ParseVtag(tag string) (Vtag, error) {
 	bad := func() (Vtag, error) {
@@ -265,15 +284,19 @@ func ParseVtag(tag string) (Vtag, error) {
 	if at < 0 || colon <= 0 || colon+1 >= at {
 		return bad()
 	}
-	digits := tag[at+2:]
-	if digits == "" || strings.Trim(digits, "0123456789") != "" {
+	text := tag[at+2:]
+	if !validVtagVersion(text) {
 		return bad()
 	}
-	v, err := strconv.Atoi(digits)
-	if err != nil {
-		return bad()
+	v := 0
+	if !strings.Contains(text, ".") {
+		n, err := strconv.Atoi(text)
+		if err != nil {
+			return bad()
+		}
+		v = n
 	}
-	return Vtag{Entity: tag[:colon], ID: tag[colon+1 : at], Version: v}, nil
+	return Vtag{Entity: tag[:colon], ID: tag[colon+1 : at], Version: v, VersionText: text}, nil
 }
 
 // SurrogateKeys returns the unversioned tags (entity:id), unique and sorted.

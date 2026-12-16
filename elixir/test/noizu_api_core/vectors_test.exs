@@ -186,12 +186,25 @@ defmodule NoizuApiCore.VectorsTest do
       v = @cache_vectors["vtags"]
 
       for f <- v["format"],
-          do: assert(Cache.format_vtag(f["entity"], f["id"], f["version"]) == f["tag"])
+          do:
+            assert(
+              Cache.format_vtag(f["entity"], f["id"], f["version_text"] || f["version"]) ==
+                f["tag"]
+            )
 
       for p <- v["parse_ok"] do
         assert Cache.parse_vtag(p["tag"]) ==
-                 {:ok, %{entity: p["entity"], id: p["id"], version: p["version"]}}
+                 {:ok,
+                  %{
+                    entity: p["entity"],
+                    id: p["id"],
+                    version: p["version"] || String.to_float(p["version_text"]),
+                    version_text: p["version_text"]
+                  }}
       end
+
+      for bad <- ["", "1.", ".5", "1.2.3", "1e5", "-1", " 1"],
+          do: assert_raise(ArgumentError, fn -> Cache.format_vtag("a", "1", bad) end)
 
       for tag <- v["parse_error"],
           do: assert(Cache.parse_vtag(tag) == {:error, :invalid_vtag}, tag)
