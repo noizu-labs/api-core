@@ -3,13 +3,12 @@ package main
 
 import (
 	"crypto/rand"
-	"encoding/base64"
 	"encoding/json"
+	"errors"
 	"log"
 	"math/big"
 	"net/http"
 	"os"
-	"strconv"
 	"strings"
 	"sync"
 
@@ -109,27 +108,53 @@ func malformed(w http.ResponseWriter, r *http.Request, msg string, opts ...apico
 
 // ---- cursors ----
 
-func encodeCursor(offset int) string {
-	b, _ := json.Marshal(map[string]int{"o": offset})
-	return "c1." + base64.RawURLEncoding.EncodeToString(b)
+// devCursorKey is the fixed fallback signing key (32+ bytes) used when
+// API_CORE_DEMO_CURSOR_KEY is unset. Demo only.
+const devCursorKey = "api-core-demo-dev-cursor-key-0123456789"
+
+var codec = mustCodec()
+
+func mustCodec() *apicore.CursorCodec {
+	key := os.Getenv("API_CORE_DEMO_CURSOR_KEY")
+	if key == "" {
+		key = devCursorKey
+	}
+	c, err := apicore.NewCursorCodec([]byte(key))
+	if err != nil {
+		log.Fatalf("cursor key: %v", err)
+	}
+	return c
 }
 
-func decodeCursor(c string) (int, bool) {
-	rest, ok := strings.CutPrefix(c, "c1.")
-	if !ok {
-		return 0, false
-	}
-	raw, err := base64.RawURLEncoding.DecodeString(strings.TrimRight(rest, "="))
+// listHash is the filter hash of the list endpoint. The demo list has no
+// filters, so it is the empty-params hash.
+var listHash = apicore.FilterHash(nil)
+
+// encodeCursor mints a cursor for the page that starts at offset. The
+// offset is the sort key; id is the user at that offset (empty past the end).
+func encodeCursor(dir string, offset int, id string) string {
+	tok, err := codec.Encode(apicore.Cursor{D: dir, H: listHash, ID: id, K: []any{offset}})
 	if err != nil {
-		return 0, false
+		log.Fatalf("encode cursor: %v", err)
 	}
-	var v struct {
-		O *int `json:"o"`
+	return tok
+}
+
+// decodeCursor verifies a cursor and returns its offset. Decode failures
+// map to the catalog problem (400) through *CursorError.
+func decodeCursor(c string) (int, error) {
+	cur, err := codec.Decode(c, apicore.WithExpectedHash(listHash))
+	if err != nil {
+		return 0, err
 	}
-	if json.Unmarshal(raw, &v) != nil || v.O == nil || *v.O < 0 {
-		return 0, false
+	if len(cur.K) != 1 {
+		return 0, &apicore.CursorError{Code: "request.invalid_cursor"}
 	}
-	return *v.O, true
+	o, ok := cur.K[0].(int64)
+	if !ok || o < 0 {
+		return 0, &apicore.CursorError{Code: "request.invalid_cursor"}
+	}
+	return int(o), nil
 }
 
 // ---- handlers ----
@@ -147,20 +172,30 @@ func (s *server) users(w http.ResponseWriter, r *http.Request) {
 
 func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
-	limit := 20
-	if v, ok := q["limit"]; ok {
-		n, err := strconv.Atoi(v[0])
-		if err != nil || n < 1 || n > 100 {
-			malformed(w, r, "limit must be an integer between 1 and 100", apicore.WithParameter("limit"))
-			return
-		}
-		limit = n
+	pp, err := apicore.ParsePageParams(q, apicore.PageParamsOptions{DefaultLimit: 20, MaxLimit: 100})
+	if err != nil {
+		failWith(w, r, apicore.ProblemFromError(err))
+		return
 	}
+	limit := pp.Limit
 	offset := 0
-	if v, ok := q["after"]; ok {
-		o, valid := decodeCursor(v[0])
-		if !valid {
-			fail(w, r, problem("request.invalid_cursor", apicore.WithMessage("the after cursor is not valid"), apicore.WithParameter("after")))
+	cursor := pp.After
+	if cursor == nil {
+		cursor = pp.Before
+	}
+	if cursor != nil {
+		o, err := decodeCursor(*cursor)
+		if err != nil {
+			param := "after"
+			if pp.Before != nil {
+				param = "before"
+			}
+			var ce *apicore.CursorError
+			if errors.As(err, &ce) {
+				failWith(w, r, ce.Problem(apicore.WithParameter(param)))
+			} else {
+				failWith(w, r, apicore.ProblemFromError(err))
+			}
 			return
 		}
 		offset = o
@@ -176,16 +211,23 @@ func (s *server) list(w http.ResponseWriter, r *http.Request) {
 	for _, u := range all[offset:end] {
 		items = append(items, u.resource())
 	}
+	idAt := func(i int) string {
+		if i >= 0 && i < total {
+			return all[i].ID
+		}
+		return ""
+	}
+	nextID, selfID, prevID := idAt(end), idAt(offset), idAt(max(offset-limit, 0))
 	s.st.mu.Unlock()
 
 	// SPEC 11.1: self is the cursor that gets this same page again, not a URL.
-	page := &apicore.Page{Limit: limit, HasNext: end < total, HasPrev: offset > 0, Self: encodeCursor(offset)}
+	page := &apicore.Page{Limit: limit, HasNext: end < total, HasPrev: offset > 0, Self: encodeCursor(apicore.CursorNext, offset, selfID)}
 	if page.HasNext {
-		c := encodeCursor(end)
+		c := encodeCursor(apicore.CursorNext, end, nextID)
 		page.Next = &c
 	}
 	if page.HasPrev {
-		c := encodeCursor(max(offset-limit, 0))
+		c := encodeCursor(apicore.CursorPrev, max(offset-limit, 0), prevID)
 		page.Prev = &c
 	}
 	env, err := apicore.List(items, page, apicore.WithKind("user"), apicore.WithMeta(metaFor(r)))

@@ -37,6 +37,30 @@ type WriteOption func(*writeOptions)
 type writeOptions struct {
 	location *string
 	allow    []string
+	link     *string // base URL for the Link header; "" = the request URL
+	cdnKey   string  // "Surrogate-Key" or "Cache-Tag"
+	cdnTags  []string
+}
+
+// WithLinkHeader makes WriteEnvelope emit an RFC 8288 Link header built from
+// the envelope's pagination (SPEC 11.4). baseURL is the list URL, query
+// included; "" means the request's own path and query. Nothing is sent when
+// the page has neither next nor prev.
+func WithLinkHeader(baseURL string) WriteOption {
+	return func(o *writeOptions) { o.link = &baseURL }
+}
+
+// WithSurrogateKeys emits Surrogate-Key from vtags (unversioned entity:id
+// tags, space-separated) for the CDN, even when vtags are not in the body
+// (SPEC 13.2). It applies to envelope and problem+json responses.
+func WithSurrogateKeys(vtags []string) WriteOption {
+	return func(o *writeOptions) { o.cdnKey, o.cdnTags = "Surrogate-Key", vtags }
+}
+
+// WithCacheTag is WithSurrogateKeys for CDNs that read Cache-Tag
+// (comma-separated, no spaces).
+func WithCacheTag(vtags []string) WriteOption {
+	return func(o *writeOptions) { o.cdnKey, o.cdnTags = "Cache-Tag", vtags }
 }
 
 // WithAllow sets the Allow response header from the method list, emitted
@@ -49,6 +73,28 @@ func WithAllow(methods ...string) WriteOption {
 func (o *writeOptions) apply(h http.Header) {
 	if len(o.allow) > 0 {
 		h.Set("Allow", strings.Join(o.allow, ", "))
+	}
+	if o.cdnKey != "" {
+		v := SurrogateKeyHeader(o.cdnTags)
+		if o.cdnKey == "Cache-Tag" {
+			v = CacheTagHeader(o.cdnTags)
+		}
+		if v != "" {
+			h.Set(o.cdnKey, v)
+		}
+	}
+}
+
+func (o *writeOptions) applyLink(h http.Header, r *http.Request, env *Envelope) {
+	if o.link == nil || env.Pagination == nil {
+		return
+	}
+	base := *o.link
+	if base == "" && r != nil && r.URL != nil {
+		base = r.URL.RequestURI()
+	}
+	if v := LinkHeader(base, env.Pagination); v != "" {
+		h.Set("Link", v)
 	}
 }
 
@@ -97,9 +143,11 @@ func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts .
 		h.Set("Deprecation", date)
 	}
 	o.apply(h)
+	o.applyLink(h, r, env)
 	h.Set("Vary", varyHeader)
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
+	defer stopForEnvelope(r, env)
 	if _, err := w.Write(body); err != nil {
 		return fmt.Errorf("apicore: write envelope body: %w", err)
 	}
@@ -150,6 +198,7 @@ func negotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope, o *
 	h.Set("Vary", varyHeader)
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
+	defer stopForEnvelope(r, env)
 	if _, err := w.Write(raw); err != nil {
 		return true, fmt.Errorf("apicore: write problem body: %w", err)
 	}
@@ -320,6 +369,9 @@ func WriteNotModified(w http.ResponseWriter, r *http.Request, etag string) {
 		h.Set("X-Request-Id", id)
 	}
 	w.WriteHeader(http.StatusNotModified)
+	if o := observationFrom(r.Context()); o != nil {
+		o.stop(r.Context(), http.StatusNotModified, OutcomeSuccess, "", nil)
+	}
 }
 
 // ETagMatches reports whether an If-None-Match header value matches the

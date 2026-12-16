@@ -53,6 +53,9 @@ type Identity struct {
 // is trusted; nil means untrusted for every request.
 type Options struct {
 	Trusted func(*http.Request) bool
+	// Observer, when set, receives request start (from this middleware)
+	// and stop (from WriteEnvelope / Respond) events. See observer.go.
+	Observer Observer
 }
 
 // RequestIDMiddleware wraps next in the section 12.2 edge procedure and
@@ -67,6 +70,14 @@ func RequestIDMiddleware(next http.Handler, opts ...Options) http.Handler {
 		r = id.apply(r)
 		w.Header().Set("X-Request-Id", id.ID)
 		r = r.WithContext(context.WithValue(r.Context(), startKey{}, id.ReceivedAt))
+		if cfg.Observer != nil {
+			obs := &observation{obs: cfg.Observer, start: RequestEvent{
+				RequestID: id.ID, ParentID: id.ParentID, TraceID: id.TraceID,
+				Method: r.Method, Path: r.URL.Path, ReceivedAt: id.ReceivedAt,
+			}}
+			r = r.WithContext(context.WithValue(r.Context(), observeKey{}, obs))
+			obs.fireStart(r.Context())
+		}
 		next.ServeHTTP(w, r)
 	})
 }
