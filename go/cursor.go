@@ -324,7 +324,7 @@ func ParsePageParams(query url.Values, opts PageParamsOptions) (PageParams, erro
 			return PageParams{}, NewError("request.malformed", WithParameter("limit"),
 				WithMessage("limit must be a positive integer"))
 		}
-		n, err := strconv.ParseUint(s, 10, 63)
+		n, err := strconv.ParseUint(s, 10, 31) // 31 bits fits int everywhere; overflow clamps below
 		switch {
 		case err != nil: // digits only, so this is overflow: clamp
 			out.Limit = opts.MaxLimit
