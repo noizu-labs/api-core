@@ -2,6 +2,9 @@
 
 ## typescript
 
+## 0.3.0 — 2026-12-17
+- Signed cursor codec (`createCursorCodec`, Web Crypto, async; `filterHash`, `parsePageParams`, `linkHeader`), `ApiError`/`problemFromError`/`failureFromError`/`registerError`/`fieldIssue`, cache metadata (`aggregateCache`, `itemCache`, `withItemCache`, `cacheDiagnostics`, vtags, Surrogate-Key/Cache-Tag), `addObserver`, `propagationHeaders`, new `@noizu/api-core/node` entry (`runWithIdentity`, `currentIdentity`, `propagatingFetch`); linear-time email PII heuristic (CodeQL); dev deps on vitest 4.1.12 (npm audit 0) (134 tests) (#9, #10).
+
 ## 0.2.0 — 2026-12-17
 - Ergonomics from the demo build: `empty()`, `notModifiedResponse()` + `etagMatches()`, `metaFromIdentity()` (+ exported `MetaOptions`; identity now stamps `receivedAt`), `EnvelopeInit.allow` for 405; batch kind = sorted union of items with data (`batch<car,user>`, else `batch<any>`), list/batch accept a bare kind and wrap it, failure status defaults to the first error issue's status (was 500). `Resource` drops its index signature — use `interface X extends Resource` (59 tests).
 
@@ -10,6 +13,9 @@
 
 ## go
 
+## 0.3.0 — 2026-12-17 (tag `go/v0.3.0`)
+- Cursor codec (`NewCursorCodec`, `FilterHash`, `ParsePageParams`, `LinkHeader`/`WithLinkHeader`), generics `Typed[T]`/`Decode[T]`/`DecodeResponse[T]`, `NewTransport` (forwards X-Request-Id + child traceparent), `LogAttrs`, `Error`/`ProblemFromError`/`RegisterError`/`FailureFromError`/`FieldIssue`, cache metadata (`AggregateCache`, `CacheDiagnostics`, vtags, `WithSurrogateKeys`/`WithCacheTag`), `Observer` + `SlogObserver` via `Options.Observer`. Additive, still stdlib-only (#9, #11).
+
 ## 0.2.0 — 2026-12-17 (tag `go/v0.2.0`)
 - Ergonomics from the demo build: `Empty`, `WriteNotModified` + `ETagMatches`, `MetaFromRequest`/`WithLocale`, `WithAllow`; batch kind = sorted union of items with data (`batch<car,user>`, else `batch<any>`), list/batch accept a bare kind and wrap it, failure status defaults to the first error issue's status (was 500). Still stdlib-only. v0.1.0 consumers: pass `WithStatus(500)` if you relied on the old failure default.
 
@@ -17,6 +23,9 @@
 - Initial implementation: envelope types, builders, generated error-code catalog and validators; net/http adapter — envelope writer, request-identity middleware, problem+json negotiation; fixture-driven test suite (42 tests).
 
 ## elixir
+
+## 0.3.0 — 2026-12-17
+- `Cursor` codec + `filter_hash`, `Page.parse_params/2` + `link_header/2`, `Context` (process identity + Logger metadata), `Client.propagation_headers`/`attach` (Req, optional)/`decode`, `Error`, `Changeset.to_issues`/`failure` (Ecto, optional), `Controller.render_envelope` + `FallbackController`, `Cache` helpers (aggregate, item cache, diagnostics, vtags, Surrogate-Key/Cache-Tag), `:telemetry` request start/stop; new dep `telemetry`, optional `req`/`ecto` (95 tests) (#9, #12).
 
 ## 0.2.0 — 2026-12-17
 - Ergonomics from the demo build: `:status` on `Build.one`/`success`, `Build.empty/1`, `Build.meta/2` (Request plug now records receive time), `Render.not_modified/2` + `NoizuApiCore.ETag.matches?/2`, render `:allow`; batch kind = sorted union of items with data (`batch<car,user>`, else `batch<any>`), list/batch accept a bare kind and wrap it, failure status defaults to the first error issue's status (was 500) (58 tests).
@@ -28,3 +37,4 @@
 
 - 2026-12-16 — `demo/` added: TypeScript (4101), Go (4102) and Elixir (4103) servers consuming the libs by local path and serving one shared `user` API (`demo/README.md`); `demo/smoke.sh` contract test (93 checks) passes on all three run concurrently.
 - 2026-12-17 — demos rewritten onto the 0.2.0 helpers (952 → 817 lines); CI `demos` job builds all three and runs `smoke.sh` against each.
+- 2026-12-17 — demos moved onto the 0.3.0 signed cursor codec (`API_CORE_DEMO_CURSOR_KEY`) and `parsePageParams`; smoke 93/0 on all three (#10, #11, #12).
