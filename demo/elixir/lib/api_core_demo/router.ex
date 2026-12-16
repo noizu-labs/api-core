@@ -5,13 +5,16 @@ defmodule ApiCoreDemo.Router do
   import Plug.Conn
 
   alias ApiCoreDemo.Store
-  alias NoizuApiCore.{BatchItem, Build, ETag, Page, Resource}
+  alias NoizuApiCore.{BatchItem, Build, Cursor, ETag, Page, Resource}
   alias NoizuApiCore.Plug.{Render, Request}
 
   plug(Request)
   plug(:dispatch)
 
   @default_limit 20
+  @max_limit 100
+  # Contract 0.3 section 6: key from the environment, else a fixed dev key.
+  @dev_key "api-core-demo-dev-key-0123456789abcdef"
 
   def dispatch(conn, _opts), do: route(conn, conn.method, conn.path_info)
 
@@ -46,9 +49,17 @@ defmodule ApiCoreDemo.Router do
   defp list_users(conn) do
     conn = fetch_query_params(conn)
     users = Store.all()
+    hash = Cursor.filter_hash(%{})
 
-    with {:ok, limit} <- parse_limit(conn.query_params["limit"]),
-         {:ok, offset} <- parse_cursor(conn.query_params["after"]) do
+    with {:ok, params} <-
+           params(
+             Page.parse_params(conn.query_params,
+               default_limit: @default_limit,
+               max_limit: @max_limit
+             )
+           ),
+         {:ok, offset} <- decode_offset(params.after, hash) do
+      limit = params.limit
       page = Enum.slice(users, offset, limit)
       total = length(users)
 
@@ -56,9 +67,9 @@ defmodule ApiCoreDemo.Router do
         limit: limit,
         has_next: offset + limit < total,
         has_prev: offset > 0,
-        next: if(offset + limit < total, do: cursor(offset + limit)),
-        prev: if(offset > 0, do: cursor(max(offset - limit, 0))),
-        self: cursor(offset)
+        next: if(offset + limit < total, do: cursor(users, offset + limit, hash)),
+        prev: if(offset > 0, do: cursor(users, max(offset - limit, 0), hash)),
+        self: cursor(users, offset, hash)
       }
 
       env =
@@ -246,38 +257,31 @@ defmodule ApiCoreDemo.Router do
 
   defp present?(v), do: is_binary(v) and String.trim(v) != ""
 
-  defp parse_limit(nil), do: {:ok, @default_limit}
+  defp params({:ok, params}), do: {:ok, params}
 
-  defp parse_limit(raw) do
-    case Integer.parse(raw) do
-      {n, ""} when n in 1..100 ->
-        {:ok, n}
-
-      _ ->
-        {:error, malformed("limit must be an integer between 1 and 100", parameter: "limit")}
-    end
-  end
-
-  defp parse_cursor(nil), do: {:ok, 0}
-
-  defp parse_cursor("c1." <> b64) do
-    with {:ok, json} <- Base.url_decode64(b64, padding: false),
-         {:ok, %{"o" => o}} when is_integer(o) and o >= 0 <- Jason.decode(json) do
-      {:ok, o}
-    else
-      _ -> {:error, bad_cursor()}
-    end
-  end
-
-  defp parse_cursor(_), do: {:error, bad_cursor()}
-
-  defp bad_cursor,
+  defp params({:error, _code}),
     do:
-      Build.new_problem("request.invalid_cursor",
-        message: "The after cursor is invalid",
-        parameter: "after"
-      )
+      {:error,
+       malformed("limit must be an integer of at least 1, and after/before are exclusive",
+         parameter: "limit"
+       )}
 
-  defp cursor(offset),
-    do: "c1." <> Base.url_encode64(Jason.encode!(%{"o" => offset}), padding: false)
+  defp decode_offset(nil, _hash), do: {:ok, 0}
+
+  defp decode_offset(token, hash) do
+    case Cursor.decode(token, keys(), expected_hash: hash) do
+      {:ok, %Cursor{k: [offset]}} when is_integer(offset) and offset >= 0 -> {:ok, offset}
+      {:ok, _} -> {:error, Cursor.error_problem("request.invalid_cursor")}
+      {:error, code} -> {:error, Cursor.error_problem(code)}
+    end
+  end
+
+  # The cursor carries the offset as its sort key and the id of the row at
+  # that offset (empty past the end).
+  defp cursor(users, offset, hash) do
+    id = users |> Enum.at(offset) |> then(&if(&1, do: &1.id, else: ""))
+    Cursor.encode(%Cursor{d: :next, h: hash, id: id, k: [offset]}, hd(keys()))
+  end
+
+  defp keys, do: [System.get_env("API_CORE_DEMO_CURSOR_KEY") || @dev_key]
 end

@@ -20,6 +20,17 @@ defmodule NoizuApiCore.Plug.Render do
       (405 responses)
     * `vary` — always `Accept, Accept-Language, Authorization`
     * `x-request-id` — `meta.request.id` (section 12.2 rule 7)
+    * `link` — opts `:link` (0.3, SPEC.md section 11.4): `true` builds the
+      RFC 8288 value from `pagination` on the request path and query, a
+      string is used as the base URL
+    * `surrogate-key` / `cache-tag` — opts `:vtags` (a list of vtags) and
+      `:cdn_header` (`:surrogate_key`, the default, or `:cache_tag`); sent
+      even when the vtags are not in the body (SPEC.md section 13.2)
+
+  Telemetry (0.3): when `NoizuApiCore.Plug.Request` ran, the first render
+  fires `[:noizu_api_core, :request, :stop]` with `%{duration: native}` and
+  metadata `request_id, parent_id, trace_id, method, path, received_at,
+  status, outcome, kind, duration_ms, codes`.
 
   Negotiation (section 14.3): when the request's `Accept` header includes
   `application/problem+json` and does NOT include `application/json`, a
@@ -70,7 +81,73 @@ defmodule NoizuApiCore.Plug.Render do
     |> maybe_header("allow", allow(opts))
     |> maybe_header("retry-after", retry_after(envelope))
     |> maybe_header("deprecation", deprecation(envelope, opts))
+    |> maybe_header("link", link(conn, envelope, opts))
+    |> cdn_header(opts)
+    |> emit_stop(envelope.status, envelope)
     |> send_resp(envelope.status, Jason.encode!(envelope))
+  end
+
+  defp link(conn, %{pagination: %NoizuApiCore.Page{} = page}, opts) do
+    case Keyword.get(opts, :link) do
+      nil -> nil
+      false -> nil
+      true -> NoizuApiCore.Page.link_header(request_target(conn), page)
+      base when is_binary(base) -> NoizuApiCore.Page.link_header(base, page)
+    end
+  end
+
+  defp link(_conn, _envelope, _opts), do: nil
+
+  defp request_target(%{query_string: ""} = conn), do: conn.request_path
+  defp request_target(conn), do: conn.request_path <> "?" <> conn.query_string
+
+  defp cdn_header(conn, opts) do
+    case NoizuApiCore.Cache.cdn_header(
+           Keyword.get(opts, :vtags, []),
+           Keyword.get(opts, :cdn_header, :surrogate_key)
+         ) do
+      nil -> conn
+      {name, value} -> put_resp_header(conn, name, value)
+    end
+  end
+
+  # Contract 0.3 section 5. The render guard makes this fire at most once.
+  defp emit_stop(conn, status, envelope) do
+    case conn.assigns do
+      %{api_core_request: req, api_core_started_at_native: started} ->
+        duration = System.monotonic_time() - started
+
+        :telemetry.execute(
+          [:noizu_api_core, :request, :stop],
+          %{duration: duration},
+          %{
+            request_id: req.id,
+            parent_id: req.parent_id,
+            trace_id: req.trace_id,
+            method: conn.method,
+            path: conn.request_path,
+            received_at:
+              case conn.assigns[:api_core_received_at] do
+                %DateTime{} = at -> at |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601()
+                _ -> nil
+              end,
+            status: status,
+            outcome: envelope && envelope.outcome,
+            kind: envelope && envelope.kind,
+            duration_ms: System.convert_time_unit(duration, :native, :millisecond),
+            codes: if(envelope, do: issue_codes(envelope.issues), else: [])
+          }
+        )
+
+      _ ->
+        :ok
+    end
+
+    conn
+  end
+
+  defp issue_codes(issues) do
+    for %{code: code} <- List.wrap(issues), do: code
   end
 
   @doc """
@@ -92,6 +169,7 @@ defmodule NoizuApiCore.Plug.Render do
     |> put_resp_header("etag", quote_etag(etag))
     |> put_resp_header("vary", @vary)
     |> maybe_header("x-request-id", request_id)
+    |> emit_stop(304, %{outcome: :success, kind: nil, issues: []})
     |> send_resp(304, "")
   end
 
@@ -139,6 +217,7 @@ defmodule NoizuApiCore.Plug.Render do
     |> maybe_header("content-language", locale)
     |> maybe_header("x-request-id", request_id)
     |> maybe_header("allow", allow(opts))
+    |> emit_stop(envelope.status, envelope)
     |> send_resp(envelope.status, body)
   end
 

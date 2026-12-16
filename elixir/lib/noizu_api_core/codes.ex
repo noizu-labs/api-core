@@ -63,7 +63,7 @@ defmodule NoizuApiCore.Codes do
       default_status: 422,
       retryable: false,
       title: "Invalid field value",
-      template: nil
+      template: "{field} is required"
     },
     "validation.too_long" => %{
       category: "validation",
