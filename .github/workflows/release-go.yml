@@ -1,0 +1,49 @@
+name: release-go
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Module version to tag (e.g. 0.1.0) — tagged as go/v<version>"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: write
+
+jobs:
+  tag:
+    name: verify + tag go/v<version>
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+
+      - name: verify version input is well-formed
+        run: |
+          if ! echo "${{ inputs.version }}" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?$'; then
+            echo "::error::version input (${{ inputs.version }}) is not a valid semver string."
+            exit 1
+          fi
+
+      - name: build + vet + test
+        working-directory: go
+        run: |
+          go build ./...
+          go vet ./...
+          go test ./... -count=1
+
+      - name: tag go/v<version> and push
+        run: |
+          tag="go/v${{ inputs.version }}"
+          if git rev-parse --verify --quiet "refs/tags/$tag"; then
+            echo "::error::tag $tag already exists."
+            exit 1
+          fi
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git tag -a "$tag" -m "api-core go module v${{ inputs.version }}"
+          git push origin "$tag"

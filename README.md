@@ -8,8 +8,49 @@ Noizu HTTP API envelope contract — types, builders, validators, and server ada
 
 | Language | Package | Registry | Directory | Status |
 |---|---|---|---|---|
-| TypeScript | `@noizu/api-core` | npm | [`typescript/`](typescript/) | wip |
-| Go | `github.com/noizu-labs/api-core/go` | Go modules | [`go/`](go/) | wip |
-| Elixir | `noizu_api_core` | hex | [`elixir/`](elixir/) | wip |
+| TypeScript | `@noizu/api-core` | npm | [`typescript/`](typescript/) | 0.1.0 |
+| Go | `github.com/noizu-labs/api-core/go` | Go modules | [`go/`](go/) | 0.1.0 |
+| Elixir | `noizu_api_core` | hex | [`elixir/`](elixir/) | 0.1.0 |
 
-No install instructions yet — packages are scaffolding-in-progress.
+## Install
+
+```sh
+npm i @noizu/api-core          # TypeScript
+go get github.com/noizu-labs/api-core/go
+# Elixir (mix.exs): {:noizu_api_core, "~> 0.1.0"}
+```
+
+## Usage
+
+### TypeScript
+
+```ts
+import { one, respond, parseEnvelope } from "@noizu/api-core";
+
+const envelope = one({ kind: "widget", ref: "ref.widget.abc", version: "v1" });
+respond(request, envelope);          // content-negotiated Response
+const parsed = parseEnvelope(json);  // validate an inbound envelope
+```
+
+### Go
+
+```go
+import apicore "github.com/noizu-labs/api-core/go"
+
+mux.Handle("/widgets", apicore.RequestIDMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+    env, _ := apicore.One(map[string]any{"kind": "widget", "ref": "ref.widget.abc", "version": "v1"})
+    apicore.Respond(w, r, &env)
+})))
+```
+
+### Elixir
+
+```elixir
+plug NoizuApiCore.Plug.Request          # request identity (request id, traceparent)
+plug :render
+
+def render(conn, _opts) do
+  envelope = NoizuApiCore.Build.success("widget", %{id: "abc"}, %NoizuApiCore.Meta{})
+  NoizuApiCore.Plug.Render.render(conn, envelope)
+end
+```

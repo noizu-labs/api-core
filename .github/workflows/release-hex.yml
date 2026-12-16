@@ -1,0 +1,51 @@
+name: release-hex
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish (must match elixir/mix.exs)"
+        required: true
+        default: "0.1.0"
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    name: publish noizu_api_core to hex
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: require HEX_API_KEY secret
+        env:
+          HAS_HEX_API_KEY: ${{ secrets.HEX_API_KEY != '' }}
+        run: |
+          if [ "$HAS_HEX_API_KEY" != "true" ]; then
+            echo "::error::secrets.HEX_API_KEY is not set for this repository. Add it under Settings > Secrets > Actions before dispatching release-hex."
+            exit 1
+          fi
+
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.17"
+
+      - name: verify mix.exs version matches input
+        run: |
+          mix_version=$(grep -oP '(?<=version: ")[^"]+' mix.exs | head -1)
+          if [ "$mix_version" != "${{ inputs.version }}" ]; then
+            echo "::error::mix.exs version ($mix_version) does not match dispatch input (${{ inputs.version }}). Bump the version first."
+            exit 1
+          fi
+
+      - run: mix deps.get
+      - run: mix test
+
+      - run: mix hex.publish --yes
+        env:
+          HEX_API_KEY: ${{ secrets.HEX_API_KEY }}

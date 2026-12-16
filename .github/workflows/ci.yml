@@ -1,0 +1,100 @@
+name: ci
+
+on:
+  push:
+    branches: [develop]
+  pull_request:
+    branches: [develop]
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  typescript:
+    name: typescript (typecheck + vitest)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: typescript
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+          cache: npm
+          cache-dependency-path: typescript/package-lock.json
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm test
+
+  go:
+    name: go (gofmt + vet + test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: go
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+      - name: gofmt check
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "gofmt needed on:"
+            echo "$unformatted"
+            exit 1
+          fi
+      - run: go vet ./...
+      - run: go test ./... -count=1
+
+  elixir:
+    name: elixir (format + compile + test)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: elixir
+    steps:
+      - uses: actions/checkout@v4
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.17"
+      - run: mix deps.get
+      - run: mix deps.compile
+      - run: mix format --check-formatted
+      - run: mix compile --warnings-as-errors
+      - run: mix test
+
+  catalog-drift:
+    name: catalog drift gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "stable"
+      - uses: erlef/setup-beam@v1
+        with:
+          otp-version: "27"
+          elixir-version: "1.17"
+      - name: regenerate codes from catalog
+        run: |
+          node catalog/generate.ts
+          (cd catalog && go run .)
+          elixir catalog/generate.exs
+          # mix format is part of the canonical generation flow for the elixir
+          # output — the generator emits compact maps that mix format expands.
+          (cd elixir && mix format lib/noizu_api_core/codes.ex)
+      - name: fail on drift
+        run: |
+          if ! git diff --exit-code -- typescript/src/codes.gen.ts go/codes_gen.go elixir/lib/noizu_api_core/codes.ex; then
+            echo "::error::Catalog drift detected — generated code files differ from catalog/codes.json."
+            echo "Run the generators (node catalog/generate.ts; cd catalog && go run .; elixir catalog/generate.exs; mix format elixir/lib/noizu_api_core/codes.ex) and commit the results."
+            exit 1
+          fi
