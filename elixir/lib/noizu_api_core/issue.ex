@@ -43,15 +43,10 @@ defmodule NoizuApiCore.Issue do
   def message(code, args) do
     case Codes.get(code) do
       %{template: template} when is_binary(template) -> render(template, args)
-      %{title: title} -> default_message(code, args, title)
-      _ -> default_message(code, args, code)
+      %{title: title} -> title
+      _ -> code
     end
   end
-
-  defp default_message("validation.required", %{"field" => field}, _title),
-    do: "#{field} is required"
-
-  defp default_message(_code, _args, title), do: title
 
   # ICU subset: {name} and {name, number}.
   defp render(template, args) do

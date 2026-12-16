@@ -63,7 +63,7 @@
       "default_status": 422,
       "retryable": false,
       "title": "Invalid field value",
-      "template": null
+      "template": "{field} is required"
     },
     {
       "code": "validation.too_long",

@@ -69,7 +69,7 @@ var Codes = map[string]CodeDef{
 		DefaultStatus: 422,
 		Retryable:     boolPtr(false),
 		Title:         "Invalid field value",
-		Template:      nil,
+		Template:      strPtr("{field} is required"),
 	},
 	"validation.too_long": {
 		Category:      "validation",

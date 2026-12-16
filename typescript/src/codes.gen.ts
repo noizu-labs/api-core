@@ -66,7 +66,7 @@ export const CODES: Record<string, CodeDef> = {
     defaultStatus: 422,
     retryable: false,
     title: "Invalid field value",
-    template: null,
+    template: "{field} is required",
   },
   "validation.too_long": {
     category: "validation",
