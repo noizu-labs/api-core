@@ -1,0 +1,10 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+_build/
+deps/
+.elixir_ls/
+*.beam
+.DS_Store
+.direnv/
