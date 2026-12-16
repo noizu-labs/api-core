@@ -108,18 +108,21 @@ defmodule NoizuApiCore.Plug.Request do
         {generate_id(), nil}
 
       value ->
-        if trusted and valid_id?(value) do
-          {value, nil}
-        else
-          {generate_id(), value}
+        cond do
+          valid_id?(value) and trusted -> {value, nil}
+          valid_id?(value) -> {generate_id(), value}
+          # Malformed: never becomes parent_id — footnote 2 says validate
+          # the format before writing it to logs.
+          true -> {generate_id(), nil}
         end
     end
   end
 
   defp resolve_traceparent(conn, generate?) do
     case parse_traceparent(header(conn, "traceparent")) do
+      # Lenient input (any hex case), W3C-strict output (lowercase).
       {tp, trace_id} ->
-        {tp, trace_id}
+        {String.downcase(tp), String.downcase(trace_id)}
 
       nil when generate? ->
         tp = generate_traceparent()
@@ -152,7 +155,7 @@ defmodule NoizuApiCore.Plug.Request do
   defp trace_id_of(tp), do: tp |> String.split("-") |> Enum.at(1)
 
   defp hex_size?(s, n) when is_binary(s),
-    do: byte_size(s) == n and Regex.match?(~r/^[0-9a-f]+$/, s)
+    do: byte_size(s) == n and Regex.match?(~r/^[0-9a-fA-F]+$/, s)
 
   defp hex_size?(_, _), do: false
 

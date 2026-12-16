@@ -31,13 +31,19 @@ defmodule NoizuApiCore.PlugTest do
       assert req.parent_id == "7Xq9mPz2KcB4"
     end
 
-    test "a trusted caller with a malformed id still gets parent_id treatment" do
+    test "a malformed caller id is dropped entirely — no parent_id (footnote 2)" do
+      # Trusted and untrusted alike: a value failing the short-UUID format
+      # never reaches meta or logs.
       conn = conn(:get, "/") |> put_req_header("x-request-id", "short id\nwith junk")
       conn = Request.call(conn, trusted: true)
 
       req = conn.assigns.api_core_request
       assert req.id != "short id\nwith junk"
-      assert req.parent_id == "short id\nwith junk"
+      assert req.parent_id == nil
+
+      conn = Request.call(conn(:get, "/") |> put_req_header("x-request-id", "abc"), [])
+      assert conn.assigns.api_core_request.parent_id == nil
+      assert Request.valid_id?(conn.assigns.api_core_request.id)
     end
 
     test "no header means a generated 12-char base62 id" do
@@ -106,6 +112,25 @@ defmodule NoizuApiCore.PlugTest do
 
       assert conn.assigns.api_core_traceparent == @traceparent
       assert conn.assigns.api_core_request.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+    end
+
+    test "an uppercase traceparent is accepted and emitted lowercase" do
+      upper =
+        String.replace(
+          @traceparent,
+          "4bf92f3577b34da6a3ce929d0e0e4736",
+          String.upcase("4bf92f3577b34da6a3ce929d0e0e4736")
+        )
+
+      conn =
+        conn(:get, "/")
+        |> put_req_header("traceparent", upper)
+        |> Request.call([])
+        |> Plug.Conn.send_resp(200, "ok")
+
+      assert conn.assigns.api_core_traceparent == String.downcase(upper)
+      assert conn.assigns.api_core_request.trace_id == "4bf92f3577b34da6a3ce929d0e0e4736"
+      assert map_resp_headers(conn)["traceparent"] == String.downcase(upper)
     end
 
     test "a malformed traceparent is replaced when generation is on" do
@@ -307,6 +332,16 @@ defmodule NoizuApiCore.PlugTest do
       conn =
         conn(:get, "/")
         |> put_req_header("accept", "application/json, application/problem+json")
+        |> Render.render(failure_envelope(422, [error_issue()]), [])
+
+      assert map_resp_headers(conn)["content-type"] == "application/json"
+      assert Jason.decode!(conn.resp_body)["outcome"] == "failure"
+    end
+
+    test "Accept: problem+json plus application/json with parameters renders the envelope" do
+      conn =
+        conn(:get, "/")
+        |> put_req_header("accept", "application/problem+json, application/json;charset=utf-8")
         |> Render.render(failure_envelope(422, [error_issue()]), [])
 
       assert map_resp_headers(conn)["content-type"] == "application/json"

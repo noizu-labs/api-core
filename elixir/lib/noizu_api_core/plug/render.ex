@@ -103,14 +103,23 @@ defmodule NoizuApiCore.Plug.Render do
     |> send_resp(envelope.status, body)
   end
 
+  # Section 14.3 rule 1, with media-type parameters stripped before the
+  # comparison: `application/json;charset=utf-8` counts as application/json.
   defp problem_negotiated?(conn) do
-    accept = accept(conn)
+    types = media_types(accept(conn))
 
-    String.contains?(accept, "application/problem+json") and
-      not String.contains?(accept, "application/json")
+    "application/problem+json" in types and "application/json" not in types
   end
 
   defp accept(conn), do: conn |> get_req_header("accept") |> Enum.join(", ")
+
+  defp media_types(accept) do
+    accept
+    |> String.split(",")
+    |> Enum.map(fn media_type ->
+      media_type |> String.split(";") |> hd() |> String.trim() |> String.downcase()
+    end)
+  end
 
   defp first_error(issues) do
     Enum.find(issues, fn
