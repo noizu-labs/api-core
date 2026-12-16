@@ -124,3 +124,20 @@ func TestFieldIssue(t *testing.T) {
 		t.Errorf("unknown code fallback: %+v", p)
 	}
 }
+
+func TestFieldIssueMessageTemplate(t *testing.T) {
+	p := FieldIssue("/sku", "validation.too_long", map[string]any{"max": 8})
+	if p.Message != "sku must be at most 8 characters" {
+		t.Errorf("message %q", p.Message)
+	}
+	p = FieldIssue("/sku", "validation.too_short", nil)
+	if p.Message != "sku must be at least {min, number} characters" {
+		t.Errorf("missing arg should stay verbatim: %q", p.Message)
+	}
+	if p = FieldIssue("/name", "validation.required", nil); p.Message != p.Title {
+		t.Errorf("no template should use title: %q", p.Message)
+	}
+	if p = FieldIssue("/n", "validation.too_long", map[string]any{"max": 2.5}); p.Message != "n must be at most 2.5 characters" {
+		t.Errorf("float: %q", p.Message)
+	}
+}

@@ -15,6 +15,8 @@ package apicore
 import (
 	"context"
 	"errors"
+	"regexp"
+	"strconv"
 	"strings"
 	"sync"
 )
@@ -151,11 +153,64 @@ func FieldIssue(pointer, code string, args map[string]any) Problem {
 	if _, ok := out["field"]; !ok {
 		out["field"] = Arg{Raw: lastPointerSegment(pointer)}
 	}
-	p, err := NewProblem(code, WithPointer(pointer), WithArgs(out))
+	build := func(c string) (Problem, error) {
+		opts := []ProblemOption{WithPointer(pointer), WithArgs(out)}
+		if def, ok := Lookup(c); ok && def.Template != nil {
+			opts = append(opts, WithMessage(renderTemplate(*def.Template, out)))
+		}
+		return NewProblem(c, opts...)
+	}
+	p, err := build(code)
 	if err != nil {
-		p, _ = NewProblem("validation.invalid", WithPointer(pointer), WithArgs(out))
+		p, _ = build("validation.invalid")
 	}
 	return p
+}
+
+var placeholderRe = regexp.MustCompile(`\{\s*(\w+)\s*(?:,[^}]*)?\}`)
+
+// renderTemplate replaces {name} and {name, type...} placeholders with the
+// scalar string form of the arg. Missing, null or non-scalar args leave the
+// placeholder verbatim.
+func renderTemplate(tpl string, args map[string]Arg) string {
+	return placeholderRe.ReplaceAllStringFunc(tpl, func(m string) string {
+		name := placeholderRe.FindStringSubmatch(m)[1]
+		a, ok := args[name]
+		if !ok || a.T != nil {
+			return m
+		}
+		switch v := a.Raw.(type) {
+		case string:
+			return v
+		case bool:
+			return strconv.FormatBool(v)
+		case int:
+			return strconv.FormatInt(int64(v), 10)
+		case int8:
+			return strconv.FormatInt(int64(v), 10)
+		case int16:
+			return strconv.FormatInt(int64(v), 10)
+		case int32:
+			return strconv.FormatInt(int64(v), 10)
+		case int64:
+			return strconv.FormatInt(v, 10)
+		case uint:
+			return strconv.FormatUint(uint64(v), 10)
+		case uint8:
+			return strconv.FormatUint(uint64(v), 10)
+		case uint16:
+			return strconv.FormatUint(uint64(v), 10)
+		case uint32:
+			return strconv.FormatUint(uint64(v), 10)
+		case uint64:
+			return strconv.FormatUint(v, 10)
+		case float32:
+			return strconv.FormatFloat(float64(v), 'f', -1, 32)
+		case float64:
+			return strconv.FormatFloat(v, 'f', -1, 64)
+		}
+		return m
+	})
 }
 
 func lastPointerSegment(ptr string) string {
