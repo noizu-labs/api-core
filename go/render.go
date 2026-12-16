@@ -36,6 +36,28 @@ type WriteOption func(*writeOptions)
 
 type writeOptions struct {
 	location *string
+	allow    []string
+}
+
+// WithAllow sets the Allow response header from the method list, emitted
+// as "GET, POST". Use it on 405 responses. It applies to both envelope and
+// problem+json responses written through Respond.
+func WithAllow(methods ...string) WriteOption {
+	return func(o *writeOptions) { o.allow = methods }
+}
+
+func (o *writeOptions) apply(h http.Header) {
+	if len(o.allow) > 0 {
+		h.Set("Allow", strings.Join(o.allow, ", "))
+	}
+}
+
+func newWriteOptions(opts []WriteOption) *writeOptions {
+	o := &writeOptions{}
+	for _, opt := range opts {
+		opt(o)
+	}
+	return o
 }
 
 // WithLocation sets the Location response header (POST create / async
@@ -52,10 +74,7 @@ func WithLocation(loc string) WriteOption {
 // carries an args "date", Vary and X-Request-Id. Headers are written
 // before WriteHeader; the status comes from env.Status.
 func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts ...WriteOption) error {
-	o := &writeOptions{}
-	for _, opt := range opts {
-		opt(o)
-	}
+	o := newWriteOptions(opts)
 	body, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("apicore: marshal envelope: %w", err)
@@ -77,6 +96,7 @@ func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts .
 	if date, ok := deprecationDate(env.Issues); ok {
 		h.Set("Deprecation", date)
 	}
+	o.apply(h)
 	h.Set("Vary", varyHeader)
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
@@ -94,6 +114,10 @@ func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts .
 // partial always return false (rule 5). Rule 6 (add Accept to Vary) holds
 // for every response, so it is set unconditionally in both writers.
 func NegotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope) (bool, error) {
+	return negotiateProblem(w, r, env, &writeOptions{})
+}
+
+func negotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope, o *writeOptions) (bool, error) {
 	if env.Outcome != OutcomeFailure {
 		return false, nil
 	}
@@ -122,6 +146,7 @@ func NegotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope) (bo
 	if env.Meta.Locale != "" {
 		h.Set("Content-Language", env.Meta.Locale)
 	}
+	o.apply(h)
 	h.Set("Vary", varyHeader)
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
@@ -134,7 +159,7 @@ func NegotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope) (bo
 // Respond writes one response: NegotiateProblem first, WriteEnvelope when
 // negotiation declines. This is the single call site for handlers.
 func Respond(w http.ResponseWriter, r *http.Request, env *Envelope, opts ...WriteOption) error {
-	handled, err := NegotiateProblem(w, r, env)
+	handled, err := negotiateProblem(w, r, env, newWriteOptions(opts))
 	if err != nil || handled {
 		return err
 	}
@@ -269,4 +294,64 @@ func lower(s string) string {
 		}
 	}
 	return string(b)
+}
+
+// WriteNotModified writes a 304 response with no body. Headers: ETag (quoted
+// when etag is not already), X-Request-Id, and the same Vary value the
+// envelope responses use. No Content-Type is set. The request id is the
+// identity the middleware attached, else the X-Request-Id already on the
+// response, else the request header.
+func WriteNotModified(w http.ResponseWriter, r *http.Request, etag string) {
+	h := w.Header()
+	h.Del("Content-Type")
+	h.Set("ETag", quoteETag(etag))
+	h.Set("Vary", varyHeader)
+	id := ""
+	if ident, ok := FromContext(r.Context()); ok {
+		id = ident.ID
+	}
+	if id == "" {
+		id = h.Get("X-Request-Id")
+	}
+	if id == "" {
+		id = r.Header.Get("X-Request-Id")
+	}
+	if id != "" {
+		h.Set("X-Request-Id", id)
+	}
+	w.WriteHeader(http.StatusNotModified)
+}
+
+// ETagMatches reports whether an If-None-Match header value matches the
+// resource version. It handles "*", comma-separated lists, the W/ weak
+// prefix and quotes; version may be quoted or bare.
+func ETagMatches(ifNoneMatch, version string) bool {
+	want := unquoteETag(version)
+	for _, part := range strings.Split(ifNoneMatch, ",") {
+		part = strings.TrimSpace(part)
+		if part == "" {
+			continue
+		}
+		if part == "*" {
+			return true
+		}
+		if unquoteETag(part) == want {
+			return true
+		}
+	}
+	return false
+}
+
+func unquoteETag(s string) string {
+	s = strings.TrimSpace(s)
+	s = strings.TrimPrefix(s, "W/")
+	return strings.Trim(s, `"`)
+}
+
+func quoteETag(s string) string {
+	s = strings.TrimSpace(s)
+	if strings.HasPrefix(s, `"`) || strings.HasPrefix(s, "W/") {
+		return s
+	}
+	return `"` + s + `"`
 }

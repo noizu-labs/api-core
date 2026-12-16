@@ -2,14 +2,12 @@
 import { createServer } from "node:http";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import {
-  one, list, fromBatch, failure, problem, respond, envelopeResponse,
-  resolveRequestIdentity, shortId, makeMeta,
+  one, list, empty, fromBatch, failure, problem, respond, envelopeResponse,
+  resolveRequestIdentity, metaFromIdentity, notModifiedResponse, etagMatches, shortId,
 } from "@noizu/api-core";
-import type { Problem, BatchItem, Envelope, Resource, Meta } from "@noizu/api-core";
+import type { Problem, BatchItem, Resource, MetaOptions } from "@noizu/api-core";
 
-type MetaOptions = Parameters<typeof makeMeta>[0] & object;
-
-type User = Resource & { kind: "user"; id: string; name: string; email: string };
+interface User extends Resource { id: string; name: string; email: string }
 
 const users: User[] = [];
 const newId = () => "u_" + shortId(8);
@@ -29,15 +27,8 @@ function decodeCursor(c: string): number | null {
 
 type Handler = (req: Request, meta: MetaOptions, params: string[], body: string) => Response;
 
-function meta(req: Request): MetaOptions {
-  const id = resolveRequestIdentity(req.headers, { trusted: false });
-  return {
-    request: {
-      id: id.id, parent_id: id.parentId, trace_id: id.traceId,
-      reason: id.reason, device_id: id.deviceId, session_id: id.sessionId,
-    },
-  };
-}
+const meta = (req: Request): MetaOptions =>
+  metaFromIdentity(resolveRequestIdentity(req.headers, { trusted: false }), { apiVersion: "2026-12-01" });
 
 const fail = (req: Request, m: MetaOptions, issues: Problem | Problem[]) =>
   respond(req, failure(issues, { meta: m }));
@@ -96,7 +87,7 @@ const listUsers: Handler = (req, m) => {
     next: hasNext ? encodeCursor(offset + limit) : null,
     prev: offset > 0 ? encodeCursor(Math.max(0, offset - limit)) : null,
     self: encodeCursor(offset),
-  }, { kind: "list<user>", meta: m });
+  }, { kind: "user", meta: m });
   return respond(req, env);
 };
 
@@ -106,12 +97,10 @@ const notFound = (req: Request, m: MetaOptions, msg = "resource not found") =>
 const getUser: Handler = (req, m, [id]) => {
   const u = users.find((x) => x.id === id);
   if (!u) return notFound(req, m);
-  const env = one(u, { meta: m });
-  const inm = req.headers.get("if-none-match");
-  if (inm && inm.split(",").map((s) => s.trim()).some((t) => t === "*" || t === `"${u.version}"`)) {
-    const headers = new Headers({ etag: `"${u.version}"`, "x-request-id": env.meta.request.id });
-    return new Response(null, { status: 304, headers });
+  if (etagMatches(req.headers.get("if-none-match"), u.version)) {
+    return notModifiedResponse(u.version, { requestId: m.request?.id });
   }
+  const env = one(u, { meta: m });
   return respond(req, env);
 };
 
@@ -127,10 +116,7 @@ const deleteUser: Handler = (req, m, [id]) => {
   const i = users.findIndex((x) => x.id === id);
   if (i < 0) return notFound(req, m);
   users.splice(i, 1);
-  const env: Envelope<null> = {
-    outcome: "success", status: 200, kind: "empty", data: null, pagination: null, issues: [],
-    meta: makeMeta(m) as Meta,
-  };
+  const env = empty(m);
   return respond(req, env);
 };
 
@@ -167,9 +153,9 @@ function handle(req: Request, body: string): Response {
     if (!match) continue;
     const h = r.methods[req.method];
     if (h) return h(req, m, match.slice(1).map(decodeURIComponent), body);
-    const res = fail(req, m, problem("request.method_not_allowed", { message: `${req.method} not allowed` }));
-    res.headers.set("allow", Object.keys(r.methods).join(", "));
-    return res;
+    return respond(req, failure(problem("request.method_not_allowed", { message: `${req.method} not allowed` }), { meta: m }), {
+      allow: Object.keys(r.methods),
+    });
   }
   return notFound(req, m, "no such path");
 }

@@ -16,6 +16,8 @@ defmodule NoizuApiCore.Plug.Render do
       `retry_after_s` (429/503, section 14 table)
     * `deprecation` — `opts[:deprecation]`, else a deprecation-severity
       issue's `date` arg when present (section 14 table)
+    * `allow` — `opts[:allow]`, a list of methods, joined as `"GET, POST"`
+      (405 responses)
     * `vary` — always `Accept, Accept-Language, Authorization`
     * `x-request-id` — `meta.request.id` (section 12.2 rule 7)
 
@@ -35,7 +37,7 @@ defmodule NoizuApiCore.Plug.Render do
   @vary "Accept, Accept-Language, Authorization"
 
   @doc """
-  Send `envelope` on `conn`. Opts: `:location`, `:deprecation`. Returns the
+  Send `envelope` on `conn`. Opts: `:location`, `:deprecation`, `:allow` (list of methods). Returns the
   sent conn; a second call on the same conn returns it unchanged.
   """
   @spec render(Plug.Conn.t(), NoizuApiCore.Envelope.t(), keyword) :: Plug.Conn.t()
@@ -48,7 +50,7 @@ defmodule NoizuApiCore.Plug.Render do
     request_id = request_id(envelope)
 
     if problem_negotiated?(conn) and to_string(envelope.outcome) == "failure" do
-      render_problem(conn, envelope, locale, request_id)
+      render_problem(conn, envelope, opts, locale, request_id)
     else
       render_envelope(conn, envelope, opts, locale, request_id)
     end
@@ -65,14 +67,50 @@ defmodule NoizuApiCore.Plug.Render do
     |> maybe_header("x-request-id", request_id)
     |> maybe_header("etag", etag(envelope))
     |> maybe_header("location", opts[:location])
+    |> maybe_header("allow", allow(opts))
     |> maybe_header("retry-after", retry_after(envelope))
     |> maybe_header("deprecation", deprecation(envelope, opts))
     |> send_resp(envelope.status, Jason.encode!(envelope))
   end
 
+  @doc """
+  Send a 304 Not Modified: no body, no content type, with `etag` (quoted),
+  `x-request-id` (the request identity from `NoizuApiCore.Plug.Request`) and
+  the same `vary` the envelope responses use. `etag` is the bare resource
+  version or an already-quoted/weak ETag. Marks the conn rendered.
+  """
+  @spec not_modified(Plug.Conn.t(), String.t()) :: Plug.Conn.t()
+  def not_modified(conn, etag) when is_binary(etag) do
+    request_id =
+      case conn.assigns do
+        %{api_core_request: %{id: id}} when is_binary(id) -> id
+        _ -> nil
+      end
+
+    conn
+    |> mark_rendered()
+    |> put_resp_header("etag", quote_etag(etag))
+    |> put_resp_header("vary", @vary)
+    |> maybe_header("x-request-id", request_id)
+    |> send_resp(304, "")
+  end
+
+  defp quote_etag("W/" <> _ = etag), do: etag
+  defp quote_etag("\"" <> _ = etag), do: etag
+  defp quote_etag(version), do: "\"" <> version <> "\""
+
+  defp allow(opts) do
+    case Keyword.get(opts, :allow) do
+      nil -> nil
+      [] -> nil
+      methods when is_list(methods) -> Enum.map_join(methods, ", ", &to_string/1)
+      other -> to_string(other)
+    end
+  end
+
   # -- problem+json path (section 14.3) -----------------------------------
 
-  defp render_problem(conn, envelope, locale, request_id) do
+  defp render_problem(conn, envelope, opts, locale, request_id) do
     problem = first_error(envelope.issues)
 
     {conn, body} =
@@ -100,6 +138,7 @@ defmodule NoizuApiCore.Plug.Render do
     |> put_resp_header("vary", @vary)
     |> maybe_header("content-language", locale)
     |> maybe_header("x-request-id", request_id)
+    |> maybe_header("allow", allow(opts))
     |> send_resp(envelope.status, body)
   end
 

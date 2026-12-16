@@ -348,3 +348,108 @@ describe("requestIdHeaders", () => {
     expect(headers["x-request-device"]).toHaveLength(128);
   });
 });
+
+// ── v0.2.0 ergonomics ──────────────────────────────────────────────
+import {
+  VERSION, empty, metaFromIdentity, notModifiedResponse, etagMatches, list, batch, failure, fromBatch,
+  type MetaOptions,
+} from "../src/index.js";
+
+interface User extends Resource {
+  name: string;
+  email: string;
+}
+const mkUser = (id = "1", v = "3"): User => ({ kind: "user", ref: `ref.user.${id}`, version: v, name: "Ada", email: "a@x.io" });
+const pg = { limit: 20, has_next: false, has_prev: false, next: null, prev: null, self: "c1.x" };
+
+describe("v0.2.0 ergonomics", () => {
+  it("VERSION is 0.2.0", () => expect(VERSION).toBe("0.2.0"));
+
+  it("A: one accepts a status", () => {
+    expect(one(mkUser(), { status: 201 }).status).toBe(201);
+  });
+
+  it("B: empty() is a 200 empty envelope", () => {
+    const e = empty({});
+    expect(e).toMatchObject({ outcome: "success", status: 200, kind: "empty", data: null, pagination: null, issues: [] });
+  });
+
+  it("C: notModifiedResponse and etagMatches", async () => {
+    const r = notModifiedResponse("3", { requestId: "abc123def456" });
+    expect(r.status).toBe(304);
+    expect(r.headers.get("etag")).toBe('"3"');
+    expect(r.headers.get("x-request-id")).toBe("abc123def456");
+    expect(r.headers.get("vary")).toBe(envelopeResponse(one(mkUser())).headers.get("vary"));
+    expect(r.headers.get("content-type")).toBeNull();
+    expect(await r.text()).toBe("");
+    expect(etagMatches('"3"', "3")).toBe(true);
+    expect(etagMatches("*", "3")).toBe(true);
+    expect(etagMatches('"1", W/"3"', "3")).toBe(true);
+    expect(etagMatches('W/"3"', "3")).toBe(true);
+    expect(etagMatches('"4"', "3")).toBe(false);
+    expect(etagMatches(null, "3")).toBe(false);
+  });
+
+  it("D: metaFromIdentity maps identity to meta", () => {
+    const id = resolveRequestIdentity(
+      { "x-request-reason": "why", "x-request-device": "dev1", "x-request-session": "sess1" },
+      { trusted: false },
+    );
+    const received = new Date(Date.now() - 50).toISOString();
+    const m: MetaOptions = metaFromIdentity(id, { apiVersion: "2026-12-01", receivedAt: received });
+    expect(m.request).toMatchObject({ id: id.id, trace_id: id.traceId, reason: "why", device_id: "dev1", session_id: "sess1" });
+    expect(m.request?.received_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
+    expect(m.request?.duration_ms).toBeGreaterThanOrEqual(40);
+    expect(m.locale).toBe("en");
+    expect(m.cache).toBeNull();
+    expect(m.api_version).toBe("2026-12-01");
+    expect(one(mkUser(), { meta: m }).meta.request.id).toBe(id.id);
+  });
+
+  it("E: bare kinds wrap, wrapped kinds pass through", () => {
+    expect(list([mkUser()], pg, { kind: "user" }).kind).toBe("list<user>");
+    expect(list([mkUser()], pg, { kind: "list<user>" }).kind).toBe("list<user>");
+    expect(list([], pg, { kind: "list<any>" }).kind).toBe("list<any>");
+    const items = [{ index: 0, outcome: "success" as const, status: 201, data: mkUser(), issues: [] }];
+    expect(batch(items, { kind: "user" }).kind).toBe("batch<user>");
+    expect(batch(items, { kind: "batch<user>" }).kind).toBe("batch<user>");
+  });
+
+  it("F: batch kind derives from all non-null items", () => {
+    const bad = { index: 0, outcome: "failure" as const, status: 422, data: null, issues: [problem("validation.required", { args: { field: "name" } })] };
+    const ok = { index: 1, outcome: "success" as const, status: 201, data: mkUser(), issues: [] };
+    const car = { index: 2, outcome: "success" as const, status: 201, data: { kind: "car", ref: "ref.car.1", version: "1" }, issues: [] };
+    expect(fromBatch([bad, ok]).kind).toBe("batch<user>");
+    expect(fromBatch([car as never, ok]).kind).toBe("batch<car,user>");
+    expect(fromBatch([bad, { ...bad, index: 1 }]).kind).toBe("batch<any>");
+  });
+
+  it("D2: identity.receivedAt is stamped and drives duration", async () => {
+    const id = resolveRequestIdentity({}, { trusted: false });
+    expect(id.receivedAt).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z$/);
+    await new Promise((r) => setTimeout(r, 25));
+    const m = metaFromIdentity(id, { apiVersion: "v" });
+    expect(m.request?.duration_ms).toBeGreaterThanOrEqual(20);
+    const o = metaFromIdentity(id, { apiVersion: "v", receivedAt: new Date(Date.now() - 1000) });
+    expect(o.request?.duration_ms).toBeGreaterThanOrEqual(1000);
+  });
+
+  it("G: failure status defaults to first error issue status", () => {
+    const warn = problem("validation.required", { severity: "warning", status: 200 });
+    const err = problem("not_found.resource");
+    expect(failure([warn, err]).status).toBe(err.status);
+  });
+
+  it("H: allow option emits Allow header", () => {
+    const env = failure(problem("request.method_not_allowed"));
+    expect(envelopeResponse(env, { allow: ["GET", "POST"] }).headers.get("allow")).toBe("GET, POST");
+    expect(respond(undefined, env, { allow: ["GET"] }).headers.get("allow")).toBe("GET");
+  });
+
+  it("interface-extended resources type-check in one/list/batch", () => {
+    const u: User = mkUser();
+    expect(one(u).data?.name).toBe("Ada");
+    expect(list([u], pg).data?.[0].email).toBe("a@x.io");
+    expect(batch<User>([{ index: 0, outcome: "success", status: 200, data: u, issues: [] }]).data?.[0].data?.name).toBe("Ada");
+  });
+});

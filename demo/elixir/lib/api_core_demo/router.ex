@@ -5,7 +5,7 @@ defmodule ApiCoreDemo.Router do
   import Plug.Conn
 
   alias ApiCoreDemo.Store
-  alias NoizuApiCore.{Build, Meta, Page, RequestMeta, Resource, BatchItem}
+  alias NoizuApiCore.{BatchItem, Build, ETag, Page, Resource}
   alias NoizuApiCore.Plug.{Render, Request}
 
   plug(Request)
@@ -13,12 +13,7 @@ defmodule ApiCoreDemo.Router do
 
   @default_limit 20
 
-  def dispatch(conn, _opts) do
-    conn =
-      assign(conn, :started_at, {System.monotonic_time(:millisecond), DateTime.utc_now()})
-
-    route(conn, conn.method, conn.path_info)
-  end
+  def dispatch(conn, _opts), do: route(conn, conn.method, conn.path_info)
 
   # -- routes ----------------------------------------------------------------
 
@@ -67,7 +62,7 @@ defmodule ApiCoreDemo.Router do
       }
 
       env =
-        Build.list(Build.kind_for(:list, "user"), Enum.map(page, &resource/1),
+        Build.list("user", Enum.map(page, &resource/1),
           pagination: pagination,
           meta: meta(conn)
         )
@@ -85,12 +80,9 @@ defmodule ApiCoreDemo.Router do
 
       user ->
         res = resource(user)
-        etag = "\"" <> res.version <> "\""
 
-        if etag in if_none_match(conn) do
-          conn
-          |> put_resp_header("etag", etag)
-          |> send_resp(304, "")
+        if ETag.matches?(get_req_header(conn, "if-none-match"), res.version) do
+          Render.not_modified(conn, res.version)
         else
           Render.render(conn, Build.one("user", res, meta(conn)))
         end
@@ -102,7 +94,7 @@ defmodule ApiCoreDemo.Router do
          [] <- validate(body) do
       case Store.create(body["name"], body["email"]) do
         {:ok, user} ->
-          env = Build.one("user", resource(user), meta(conn)) |> Map.put(:status, 201)
+          env = Build.one("user", resource(user), meta(conn), status: 201)
           Render.render(conn, env, location: "/users/" <> user.id)
 
         :duplicate ->
@@ -116,7 +108,7 @@ defmodule ApiCoreDemo.Router do
 
   defp delete_user(conn, id) do
     case Store.delete(id) do
-      :ok -> Render.render(conn, Build.success("empty", nil, meta(conn)))
+      :ok -> Render.render(conn, Build.empty(meta(conn)))
       :not_found -> fail(conn, [not_found()])
     end
   end
@@ -176,7 +168,7 @@ defmodule ApiCoreDemo.Router do
         args: %{"allow" => allow}
       )
 
-    conn |> put_resp_header("allow", allow) |> fail([problem])
+    fail(conn, [problem], allow: String.split(allow, ", "))
   end
 
   defp not_found,
@@ -193,31 +185,12 @@ defmodule ApiCoreDemo.Router do
     )
   end
 
-  defp fail(conn, [first | _] = issues) do
-    env = Build.failure("error", nil, status: first.status, issues: issues, meta: meta(conn))
-    Render.render(conn, env)
+  defp fail(conn, issues, render_opts \\ []) do
+    env = Build.failure("error", nil, issues: issues, meta: meta(conn))
+    Render.render(conn, env, render_opts)
   end
 
-  defp meta(conn) do
-    {t0, received} = conn.assigns.started_at
-    req = conn.assigns.api_core_request
-
-    %Meta{
-      request: %RequestMeta{
-        id: req.id,
-        parent_id: req.parent_id,
-        trace_id: req.trace_id,
-        reason: req.reason,
-        device_id: req.device_id,
-        session_id: req.session_id,
-        received_at: received |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601(),
-        duration_ms: System.monotonic_time(:millisecond) - t0
-      },
-      cache: nil,
-      api_version: "2026-12-01",
-      locale: "en"
-    }
-  end
+  defp meta(conn), do: Build.meta(conn, api_version: "2026-12-01")
 
   defp resource(u) do
     %Resource{
@@ -307,11 +280,4 @@ defmodule ApiCoreDemo.Router do
 
   defp cursor(offset),
     do: "c1." <> Base.url_encode64(Jason.encode!(%{"o" => offset}), padding: false)
-
-  defp if_none_match(conn) do
-    conn
-    |> get_req_header("if-none-match")
-    |> Enum.flat_map(&String.split(&1, ","))
-    |> Enum.map(&(&1 |> String.trim() |> String.replace_prefix("W/", "")))
-  end
 end

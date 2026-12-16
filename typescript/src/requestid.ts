@@ -119,6 +119,8 @@ export interface RequestIdentity {
   deviceId?: string;
   /** The sanitized `X-Request-Session`. Omitted when absent/empty. */
   sessionId?: string;
+  /** When the identity was resolved at the edge (ISO 8601 UTC, millisecond precision). */
+  receivedAt?: string;
 }
 
 export interface ResolveIdentityOptions {
@@ -162,6 +164,7 @@ export function resolveRequestIdentity(
   headers: HeaderSource,
   opts: ResolveIdentityOptions,
 ): RequestIdentity {
+  const receivedMs = Date.now();
   const h = toHeaders(headers);
   const rawId = h.get("x-request-id") ?? undefined;
 
@@ -181,7 +184,7 @@ export function resolveRequestIdentity(
   const traceparent = parsed ? `00-${parsed.traceId}-${parsed.spanId}-${parsed.flags}` : makeTraceparent();
   const traceId = parsed ? parsed.traceId : traceparent.slice(3, 35);
 
-  const identity: RequestIdentity = { id, traceId, traceparent };
+  const identity: RequestIdentity = { id, traceId, traceparent, receivedAt: new Date(receivedMs).toISOString() };
   if (parentId !== undefined) identity.parentId = parentId;
   const reason = sanitizeReason(h.get("x-request-reason") ?? undefined);
   const deviceId = sanitizeIdentifier(h.get("x-request-device") ?? undefined);

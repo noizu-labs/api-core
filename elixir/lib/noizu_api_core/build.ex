@@ -16,17 +16,64 @@ defmodule NoizuApiCore.Build do
   def kind_for(:list, kind), do: "list<#{kind}>"
   def kind_for(:batch, kind), do: "batch<#{kind}>"
 
-  @doc "A success envelope for one resource (GET one, POST create, PUT, PATCH)."
-  @spec one(String.t(), term, NoizuApiCore.Meta.t()) :: Envelope.t()
-  def one(kind, data, meta), do: envelope(:success, 200, kind, data, nil, [], meta)
+  @doc """
+  A success envelope for one resource (GET one, POST create, PUT, PATCH).
+  opts: `:status` (default 200; e.g. 201 for create).
+  """
+  @spec one(String.t(), term, NoizuApiCore.Meta.t(), keyword) :: Envelope.t()
+  def one(kind, data, meta, opts \\ []),
+    do: envelope(:success, Keyword.get(opts, :status, 200), kind, data, nil, [], meta)
 
-  @doc "A success list envelope. opts: `:pagination` and `:meta` (both required), `:issues` (default `[]`)."
+  @doc """
+  An empty success envelope (DELETE): status 200, kind `"empty"`, `data` and
+  `pagination` null, no issues.
+  """
+  @spec empty(NoizuApiCore.Meta.t()) :: Envelope.t()
+  def empty(meta), do: envelope(:success, 200, "empty", nil, nil, [], meta)
+
+  @doc """
+  Build the full `NoizuApiCore.Meta` from the request identity recorded by
+  `NoizuApiCore.Plug.Request`: `request.{id, parent_id, trace_id, reason,
+  device_id, session_id}`, `received_at` (RFC 3339 UTC), `duration_ms`
+  (computed now) and `cache: nil`.
+
+  opts: `:api_version` (required), `:locale` (default `"en"`).
+  """
+  @spec meta(Plug.Conn.t(), keyword) :: NoizuApiCore.Meta.t()
+  def meta(%Plug.Conn{} = conn, opts) do
+    api_version = Keyword.fetch!(opts, :api_version)
+    req = Map.get(conn.assigns, :api_core_request) || %{}
+    started = Map.get(conn.assigns, :api_core_started_at) || System.monotonic_time(:millisecond)
+    received = Map.get(conn.assigns, :api_core_received_at) || DateTime.utc_now()
+
+    %NoizuApiCore.Meta{
+      request: %NoizuApiCore.RequestMeta{
+        id: Map.get(req, :id),
+        parent_id: Map.get(req, :parent_id),
+        trace_id: Map.get(req, :trace_id),
+        reason: Map.get(req, :reason),
+        device_id: Map.get(req, :device_id),
+        session_id: Map.get(req, :session_id),
+        received_at: received |> DateTime.truncate(:millisecond) |> DateTime.to_iso8601(),
+        duration_ms: max(System.monotonic_time(:millisecond) - started, 0)
+      },
+      cache: nil,
+      api_version: api_version,
+      locale: Keyword.get(opts, :locale, "en")
+    }
+  end
+
+  @doc """
+  A success list envelope. opts: `:pagination` and `:meta` (both required),
+  `:issues` (default `[]`). `kind` may be bare (`"user"`, wrapped to
+  `"list<user>"`) or already wrapped (`"list<user>"`, passed through).
+  """
   @spec list(String.t(), term, keyword) :: Envelope.t()
   def list(kind, data, opts) do
     envelope(
       :success,
       200,
-      kind,
+      wrap_kind(:list, kind),
       data,
       Keyword.get(opts, :pagination),
       Keyword.get(opts, :issues, []),
@@ -34,16 +81,27 @@ defmodule NoizuApiCore.Build do
     )
   end
 
-  @doc "A batch envelope. Applies the section 10.2 rollup and derives `batch<kind>` from the first item's data."
-  @spec batch([term], NoizuApiCore.Meta.t()) :: Envelope.t()
-  def batch(items, meta) do
+  @doc """
+  A batch envelope. Applies the section 10.2 rollup. The kind is, in order:
+  the explicit `:kind` opt (bare or wrapped, wrapped to `batch<kind>`), else
+  `batch<k>` from all items whose `data` is non-nil (distinct kinds, sorted, comma-joined, e.g. `batch<car,user>`), else `batch<any>`.
+  """
+  @spec batch([term], NoizuApiCore.Meta.t(), keyword) :: Envelope.t()
+  def batch(items, meta, opts \\ []) do
     rollup = from_batch(items)
-    envelope(rollup.outcome, rollup.status, batch_kind(items), items, nil, rollup.issues, meta)
+
+    kind =
+      case Keyword.get(opts, :kind) do
+        nil -> batch_kind(items)
+        explicit -> wrap_kind(:batch, explicit)
+      end
+
+    envelope(rollup.outcome, rollup.status, kind, items, nil, rollup.issues, meta)
   end
 
-  @doc "A success envelope (the generic form of `one/3`)."
-  @spec success(String.t(), term, NoizuApiCore.Meta.t()) :: Envelope.t()
-  def success(kind, data, meta), do: envelope(:success, 200, kind, data, nil, [], meta)
+  @doc "A success envelope (the generic form of `one/4`). opts: `:status` (default 200)."
+  @spec success(String.t(), term, NoizuApiCore.Meta.t(), keyword) :: Envelope.t()
+  def success(kind, data, meta, opts \\ []), do: one(kind, data, meta, opts)
 
   @doc "A partial envelope. opts: `:meta` (required), `:issues` (default `[]`), `:pagination`, `:status` (default 200)."
   @spec partial(String.t(), term, keyword) :: Envelope.t()
@@ -62,7 +120,8 @@ defmodule NoizuApiCore.Build do
   @doc """
   A failure envelope. `data` must be `nil` — SPEC.md section 6 — and a
   violation raises `ArgumentError`. opts: `:meta` (required), `:issues`
-  (default `[]`), `:status` (default 500).
+  (default `[]`), `:status` (default: the first error-severity issue's
+  status, else 500).
   """
   @spec failure(String.t(), nil | term, keyword) :: Envelope.t()
   def failure(_kind, data, _opts) when not is_nil(data) do
@@ -72,7 +131,7 @@ defmodule NoizuApiCore.Build do
   def failure(kind, nil, opts) do
     envelope(
       :failure,
-      Keyword.get(opts, :status, 500),
+      Keyword.get_lazy(opts, :status, fn -> issues_status(Keyword.get(opts, :issues, [])) end),
       kind,
       nil,
       nil,
@@ -158,16 +217,34 @@ defmodule NoizuApiCore.Build do
     )
   end
 
-  defp batch_kind([]), do: "batch<any>"
+  defp batch_kind(items) do
+    kinds =
+      items
+      |> Enum.flat_map(fn
+        %{data: %{kind: kind}} when is_binary(kind) -> [kind]
+        _ -> []
+      end)
+      |> Enum.uniq()
+      |> Enum.sort()
 
-  defp batch_kind([first | _]) do
-    inner =
-      case first do
-        %{data: %{kind: kind}} when is_binary(kind) -> kind
-        _ -> "any"
-      end
+    case kinds do
+      [] -> "batch<any>"
+      _ -> "batch<#{Enum.join(kinds, ",")}>"
+    end
+  end
 
-    "batch<#{inner}>"
+  defp wrap_kind(wrapper, kind) do
+    if Regex.match?(~r/^(list|batch)<.+>$/, kind), do: kind, else: kind_for(wrapper, kind)
+  end
+
+  defp issues_status(issues) do
+    Enum.find_value(List.wrap(issues), 500, fn
+      %{severity: severity, status: status} when is_integer(status) ->
+        if to_string(severity) == "error", do: status
+
+      _ ->
+        nil
+    end)
   end
 
   defp normalize_args(args) when is_map(args) do
