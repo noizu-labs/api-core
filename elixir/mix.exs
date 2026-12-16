@@ -18,7 +18,11 @@ defmodule NoizuApiCore.MixProject do
   end
 
   defp deps do
-    [{:jason, "~> 1.4"}]
+    [
+      {:jason, "~> 1.4"},
+      # Server adapter (NoizuApiCore.Plug.*) — v1 ships plug as a hard dep.
+      {:plug, "~> 1.16"}
+    ]
   end
 
   defp description do
