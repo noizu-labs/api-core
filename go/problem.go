@@ -41,26 +41,26 @@ const (
 // index) are omitted when unset; every other field is always encoded.
 // See SPEC.md section 7.1 and the Problem interface in section 15.
 type Problem struct {
-	Type        string         `json:"type"`
-	Code        string         `json:"code"`
-	Category    ErrorCategory  `json:"category"`
-	Severity    Severity       `json:"severity"`
-	Status      int            `json:"status"`
-	Title       string         `json:"title"`
-	Message     string         `json:"message"`
-	Template    *string        `json:"template,omitempty"`
-	Args        map[string]Arg `json:"args"`
-	Pointer     *string        `json:"pointer,omitempty"`
-	Parameter   *string        `json:"parameter,omitempty"`
+	Type        string         `json:"type" example:"validation.too_long"`
+	Code        string         `json:"code" example:"validation.too_long"`
+	Category    ErrorCategory  `json:"category" enums:"request,validation,auth,permission,not_found,conflict,rate_limit,dependency,internal,batch" example:"validation"`
+	Severity    Severity       `json:"severity" swaggertype:"string" enums:"error,warning,notice,deprecation,trace" example:"error"`
+	Status      int            `json:"status" example:"422"`
+	Title       string         `json:"title" example:"Invalid input"`
+	Message     string         `json:"message" example:"name must be at most 64 characters"`
+	Template    *string        `json:"template,omitempty" example:"{field} must be at most {max, number} characters"`
+	Args        map[string]Arg `json:"args" swaggertype:"object"`
+	Pointer     *string        `json:"pointer,omitempty" example:"/name"`
+	Parameter   *string        `json:"parameter,omitempty" example:"limit"`
 	Retryable   bool           `json:"retryable"`
-	RetryAfterS *int           `json:"retry_after_s,omitempty"`
-	Index       *int           `json:"index,omitempty"`
+	RetryAfterS *int           `json:"retry_after_s,omitempty" example:"30"`
+	Index       *int           `json:"index,omitempty" example:"0"`
 
 	// RFC 9457 passthrough members carried by fixtures such as
 	// problem-json.json (§14.3). Not in the §15 interface; kept so a
 	// decode-encode round-trip never drops them.
-	Detail    *string `json:"detail,omitempty"`
-	RequestID *string `json:"request_id,omitempty"`
+	Detail    *string `json:"detail,omitempty" example:"name must be at most 64 characters"`
+	RequestID *string `json:"request_id,omitempty" example:"7Xq9mPz2KcB4"`
 }
 
 // Arg is one template arg value: a ref string, a plain JSON string, number,

@@ -19,8 +19,8 @@ package apicore
 // optional _cache field is only sent for list items that carry per-item
 // cache data. See SPEC.md section 13.3.
 type Resource struct {
-	Kind    string     `json:"kind"`
-	Ref     string     `json:"ref,omitempty"`
-	Version string     `json:"version"`
+	Kind    string     `json:"kind" example:"user"`
+	Ref     string     `json:"ref,omitempty" example:"ref.user.u_8Hk2pQ1x"`
+	Version string     `json:"version" example:"17"`
 	Cache   *CacheMeta `json:"_cache,omitempty"`
 }

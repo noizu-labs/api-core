@@ -35,6 +35,31 @@ The module is public and served by `proxy.golang.org` / `sum.golang.org`, so no
 `GOPRIVATE` setting or token is needed. Vendoring copies a single package
 (`github.com/noizu-labs/api-core/go`) plus the repo LICENSE.
 
+### Go: Swagger / OpenAPI with swaggo/swag
+
+The Go types carry swag struct tags (`enums`, `example`, `format`,
+`x-nullable`, `swaggertype`). They are plain struct tags: the module does not
+import swag and stays stdlib-only. Annotate handlers in your app with the
+generic `Typed[T]` so `data` is documented with your own type:
+
+```go
+// @Success 200 {object} apicore.Typed[User]
+// @Success 200 {object} apicore.Typed[[]User]
+// @Failure 404 {object} apicore.Envelope
+```
+
+Vendored consumers must tell swag to read `vendor/`:
+
+```sh
+swag init --parseDependency --parseVendor
+```
+
+Definitions are named after the import path
+(`github_com_noizu-labs_api-core_go.Envelope`) because the package name
+(`apicore`) differs from its directory (`go`). Embed `apicore.Resource` in
+your resource structs and its `kind`/`ref`/`version` fields flatten into your
+schema.
+
 ## Usage
 
 ### TypeScript
