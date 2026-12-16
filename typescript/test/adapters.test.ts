@@ -363,7 +363,7 @@ const mkUser = (id = "1", v = "3"): User => ({ kind: "user", ref: `ref.user.${id
 const pg = { limit: 20, has_next: false, has_prev: false, next: null, prev: null, self: "c1.x" };
 
 describe("v0.2.0 ergonomics", () => {
-  it("VERSION is 0.2.0", () => expect(VERSION).toBe("0.2.0"));
+  it("VERSION is 0.3.0", () => expect(VERSION).toBe("0.3.0"));
 
   it("A: one accepts a status", () => {
     expect(one(mkUser(), { status: 201 }).status).toBe(201);
