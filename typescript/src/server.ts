@@ -107,6 +107,7 @@ export function negotiateProblem(
   if (types.includes("application/json")) return null;
 
   const issue: Problem | undefined = envelope.issues.find((p) => p.severity === "error");
+  // A failure envelope without an error issue violates SPEC.md section 6.1; fall back to the envelope rather than emit an empty problem.
   if (issue === undefined) return null;
 
   const requestId = envelope.meta?.request?.id ?? "";

@@ -8,6 +8,7 @@ on:
         required: true
         default: "0.1.0"
 
+# No custom secret is used: tagging pushes with the implicit GITHUB_TOKEN (contents: write), so no missing-secret guard step is needed.
 permissions:
   contents: write
 
