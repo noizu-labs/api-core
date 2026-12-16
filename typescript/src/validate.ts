@@ -54,7 +54,10 @@ const SNAKE_CASE = /^[a-z_][a-z0-9_]*$/;
  * `args`. This is a heuristic, not a guarantee — it cannot catch names,
  * phones or free text the way a human reviewer can.
  */
-const EMAIL_LIKE = /[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
+// The lookbehind makes a match start only at the beginning of a run of
+// local-part characters, so a long run without "@" is scanned once instead of
+// once per start position (CodeQL js/polynomial-redos). Same matches as before.
+const EMAIL_LIKE = /(?<![A-Za-z0-9._%+-])[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/;
 
 type Err = (rule: string, section: string, message: string) => void;
 
