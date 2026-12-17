@@ -27,6 +27,16 @@ defmodule NoizuApiCore.Plug.Render do
       `:cdn_header` (`:surrogate_key`, the default, or `:cache_tag`); sent
       even when the vtags are not in the body (SPEC.md section 13.2)
 
+  Cache (0.4): `meta.cache` is set by the first that applies of opts
+  `:cache_meta` (a `NoizuApiCore.CacheMeta`), `no_cache_meta: true` (nil), a
+  `meta.cache` already on the envelope, and, when `NoizuApiCore.Plug.Cache`
+  ran, the aggregate of the scope's recorded entries. With a scope
+  `surrogate-key` / `cache-tag` carries the union of the entries' vtags and
+  `vary` gains the diagnostics' headers. Explicit options apply with or
+  without a scope: `no_surrogate_keys: true` suppresses the header and an
+  explicit `:vtags` opt wins over the scope's entries. The 304 and problem
+  paths emit no cache meta.
+
   Telemetry (0.3): when `NoizuApiCore.Plug.Request` ran, the first render
   fires `[:noizu_api_core, :request, :stop]` with `%{duration: native}` and
   metadata `request_id, parent_id, trace_id, method, path, received_at,
@@ -70,10 +80,13 @@ defmodule NoizuApiCore.Plug.Render do
   # -- envelope path (sections 4, 9, 14) ----------------------------------
 
   defp render_envelope(conn, envelope, opts, locale, request_id) do
+    scope = NoizuApiCore.Cache.scope(conn)
+    envelope = apply_cache_meta(envelope, scope, opts)
+
     conn
     |> mark_rendered()
     |> put_resp_header("content-type", "application/json")
-    |> put_resp_header("vary", @vary)
+    |> put_resp_header("vary", vary(scope))
     |> maybe_header("content-language", locale)
     |> maybe_header("x-request-id", request_id)
     |> maybe_header("etag", etag(envelope))
@@ -82,9 +95,49 @@ defmodule NoizuApiCore.Plug.Render do
     |> maybe_header("retry-after", retry_after(envelope))
     |> maybe_header("deprecation", deprecation(envelope, opts))
     |> maybe_header("link", link(conn, envelope, opts))
-    |> cdn_header(opts)
+    |> cdn_header(opts, scope)
     |> emit_stop(envelope.status, envelope)
     |> send_resp(envelope.status, Jason.encode!(envelope))
+  end
+
+  # Contract 0.4 section 7. meta.cache: cache_meta option, no_cache_meta
+  # option (both with or without a scope), handler-set value, aggregate of the
+  # scope's entries (needs a scope), else unchanged.
+  defp apply_cache_meta(%{meta: %NoizuApiCore.Meta{} = meta} = envelope, scope, opts) do
+    entries = if scope, do: NoizuApiCore.Cache.Scope.entries(scope), else: []
+
+    cache =
+      cond do
+        Keyword.get(opts, :cache_meta) != nil ->
+          Keyword.fetch!(opts, :cache_meta)
+
+        Keyword.get(opts, :no_cache_meta) == true ->
+          nil
+
+        meta.cache != nil ->
+          meta.cache
+
+        entries != [] ->
+          NoizuApiCore.Cache.aggregate(entries, vtags: scope.diagnostics.vtags)
+
+        true ->
+          meta.cache
+      end
+
+    %{envelope | meta: %{meta | cache: cache}}
+  end
+
+  defp apply_cache_meta(envelope, _scope, _opts), do: envelope
+
+  defp vary(nil), do: @vary
+
+  defp vary(scope) do
+    extra =
+      Enum.reject(scope.diagnostics.vary, fn name ->
+        String.downcase(name) in Enum.map(String.split(@vary, ", "), &String.downcase/1)
+      end)
+
+    Enum.join([@vary | extra], ", ")
   end
 
   defp link(conn, %{pagination: %NoizuApiCore.Page{} = page}, opts) do
@@ -101,14 +154,29 @@ defmodule NoizuApiCore.Plug.Render do
   defp request_target(%{query_string: ""} = conn), do: conn.request_path
   defp request_target(conn), do: conn.request_path <> "?" <> conn.query_string
 
-  defp cdn_header(conn, opts) do
-    case NoizuApiCore.Cache.cdn_header(
-           Keyword.get(opts, :vtags, []),
-           Keyword.get(opts, :cdn_header, :surrogate_key)
-         ) do
+  # `no_surrogate_keys: true` suppresses the header; an explicit `:vtags`
+  # option wins over the scope's entries; otherwise a scope sends the union of
+  # its entries' vtags (contract 0.4 section 7).
+  defp cdn_header(conn, opts, scope) do
+    suppressed = Keyword.get(opts, :no_surrogate_keys) == true
+
+    vtags =
+      cond do
+        suppressed -> []
+        scope == nil or Keyword.has_key?(opts, :vtags) -> Keyword.get(opts, :vtags, [])
+        true -> scope_vtags(scope)
+      end
+
+    case NoizuApiCore.Cache.cdn_header(vtags, Keyword.get(opts, :cdn_header, :surrogate_key)) do
       nil -> conn
       {name, value} -> put_resp_header(conn, name, value)
     end
+  end
+
+  defp scope_vtags(scope) do
+    scope
+    |> NoizuApiCore.Cache.Scope.entries()
+    |> Enum.flat_map(fn entry -> Map.get(entry, :vtags) || Map.get(entry, "vtags") || [] end)
   end
 
   # Contract 0.3 section 5. The render guard makes this fire at most once.
