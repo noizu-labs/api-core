@@ -575,6 +575,48 @@
       }
     },
     {
+      "name": "explicit WithCacheMeta applies without a scope",
+      "input": {
+        "scope": false,
+        "option": "cache_meta",
+        "handler_meta": false,
+        "entries": 1,
+        "surrogate_option": null
+      },
+      "expect": {
+        "meta_cache": "option",
+        "surrogate": "none"
+      }
+    },
+    {
+      "name": "explicit WithoutCacheMeta applies without a scope",
+      "input": {
+        "scope": false,
+        "option": "no_cache_meta",
+        "handler_meta": true,
+        "entries": 1,
+        "surrogate_option": null
+      },
+      "expect": {
+        "meta_cache": "null",
+        "surrogate": "none"
+      }
+    },
+    {
+      "name": "explicit surrogate option applies without a scope",
+      "input": {
+        "scope": false,
+        "option": null,
+        "handler_meta": false,
+        "entries": 1,
+        "surrogate_option": "explicit"
+      },
+      "expect": {
+        "meta_cache": "unchanged",
+        "surrogate": "explicit"
+      }
+    },
+    {
       "name": "explicit surrogate option wins over scope",
       "input": {
         "scope": true,
