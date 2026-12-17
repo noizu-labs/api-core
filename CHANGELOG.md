@@ -20,6 +20,9 @@
 
 ## go
 
+## go/fragkeys 0.2.0 — 2026-12-18 (tag `go/fragkeys/v0.2.0`)
+- Adapter moved to FK/2 (fragmented-keys-go v0.2.0, `fk2`/`fk2redis`). **Breaking:** `fkstore.New` takes `fk2.Handler`. `Invalidate` is an atomic increment; the sidecar follows spec §16; a hit costs 2 round trips (was 2+N); tag order comes from FK/2. New `Config` and `IncrementTTL` options. The epoch tag is left out of entry vtags and Surrogate-Key but still feeds `Versions`, so the ETag changes on an epoch bump. No `replace`; requires core v0.4.0.
+
 ## 0.4.0 — 2026-12-18 (tag `go/v0.4.0`)
 - Fragment-aware caching: `Fetch[T]`/`Invalidate`/`Revalidate` over pluggable `Store`/`Invalidator`/`Purger`/`Codec`/`Policy`/`Versioned`, a per-request `CacheScope` plus `CacheMiddleware`, `WithoutCache`, `MemoryStore`, and automatic `meta.cache`/`Surrogate-Key`/`Vary` on render with the `WithCacheMeta`/`WithoutCacheMeta`/`WithoutSurrogateKeys` overrides. The lookup type is `CacheLookup` (0.3 already exports `func Lookup`). Still stdlib-only (#17).
 
