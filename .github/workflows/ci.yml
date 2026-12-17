@@ -157,6 +157,8 @@ jobs:
           rc=0
           for port in 4101 4102 4103; do bash demo/smoke.sh "http://localhost:$port" || rc=1; done
           exit $rc
+      - name: cache smoke (Go demo on the Fragmented Keys adapter)
+        run: bash demo/cache-smoke.sh "http://localhost:4102"
       - name: server logs on failure
         if: failure()
         run: tail -n 50 /tmp/demo-*.log
