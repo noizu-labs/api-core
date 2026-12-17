@@ -11,7 +11,8 @@ defmodule NoizuApiCore.Cache do
 
   import Plug.Conn
 
-  alias NoizuApiCore.{CacheMeta, Resource}
+  alias NoizuApiCore.{CacheMeta, ETag, Resource}
+  alias NoizuApiCore.Cache.{Fragment, Lookup, Scope, Tag}
 
   @doc """
   Aggregate entries into one `NoizuApiCore.CacheMeta` (`nil` for an empty
@@ -187,6 +188,264 @@ defmodule NoizuApiCore.Cache do
       keys when style == :cache_tag -> {"cache-tag", Enum.join(keys, ",")}
       keys -> {"surrogate-key", Enum.join(keys, " ")}
     end
+  end
+
+  # -- 0.4: fragment-aware caching (contract-0.4.md) ---------------------------
+
+  @scope_key :noizu_api_core_cache_scope
+  @conn_key :noizu_api_core_cache
+
+  @doc "The scope installed in the current process (by `NoizuApiCore.Plug.Cache`), or `nil`."
+  @spec scope() :: Scope.t() | nil
+  def scope, do: Process.get(@scope_key)
+
+  @doc "The scope stored in `conn.private` by `NoizuApiCore.Plug.Cache`, or `nil`."
+  @spec scope(Plug.Conn.t()) :: Scope.t() | nil
+  def scope(%Plug.Conn{private: private}), do: Map.get(private, @conn_key)
+
+  @doc "Install `scope` in the current process (pass it to a spawned task and call this there)."
+  @spec put_scope(Scope.t()) :: :ok
+  def put_scope(%Scope{} = scope) do
+    Process.put(@scope_key, scope)
+    :ok
+  end
+
+  @doc "Remove the process scope. Does not stop it."
+  @spec clear_scope() :: :ok
+  def clear_scope do
+    Process.delete(@scope_key)
+    :ok
+  end
+
+  @doc "The `conn.private` key the scope is stored under."
+  @spec conn_key() :: atom
+  def conn_key, do: @conn_key
+
+  @doc "Entries recorded so far by the process scope, in order (`[]` without a scope)."
+  @spec entries() :: [map]
+  def entries, do: if(s = scope(), do: Scope.entries(s), else: [])
+
+  @doc "Later fetches in the process scope compute and record nothing."
+  @spec disable() :: :ok
+  def disable do
+    if s = scope(), do: Scope.disable(s)
+    :ok
+  end
+
+  @doc """
+  Fetch a fragment (contract 0.4 section 4): bypass, get, compute, put,
+  record. `fun` returns `{:ok, value}`, `{:error, reason}` or a bare value
+  (taken as `{:ok, value}`); a raise becomes `{:error, exception}`. Errors
+  are never cached.
+
+  opts: `:scope` (default: the process scope).
+  """
+  @spec fetch(Fragment.t(), (-> term), keyword) :: {:ok, term} | {:error, term}
+  def fetch(%Fragment{} = fragment, fun, opts \\ []) when is_function(fun, 0) do
+    scope = Keyword.get_lazy(opts, :scope, &scope/0)
+    store = scope && Map.get(scope.config.stores, fragment.group || "")
+
+    cond do
+      scope == nil or store == nil or Scope.disabled?(scope) -> compute(fun)
+      scope.diagnostics.bypass -> fetch_bypass(scope, store, fragment, fun)
+      true -> fetch_get(scope, store, fragment, fun)
+    end
+  end
+
+  defp fetch_bypass(scope, store, fragment, fun) do
+    with {:ok, value} <- compute(fun) do
+      case encode_put(scope, store, fragment, value) do
+        {:ok, entry} -> Scope.record(scope, relabel(entry, "bypass"))
+        {:error, _} -> Scope.record(scope, synthetic(scope, fragment))
+      end
+
+      {:ok, value}
+    end
+  end
+
+  defp fetch_get(scope, store, fragment, fun) do
+    case safely(fn -> Scope.call(store, :get, [fragment], scope) end) do
+      {:ok, {:hit, %Lookup{value: v, entry: e}}} -> hit(scope, store, fragment, fun, v, e)
+      {:ok, {:hit, v, e}} -> hit(scope, store, fragment, fun, v, e)
+      {:ok, :miss} -> miss(scope, store, fragment, fun)
+      _error -> get_failed(scope, fragment, fun)
+    end
+  end
+
+  defp hit(scope, store, fragment, fun, bytes, entry) do
+    case safely(fn -> codec(scope, :decode, bytes) end) do
+      {:ok, {:ok, value}} ->
+        Scope.record(scope, entry)
+        {:ok, value}
+
+      _decode_failed ->
+        miss(scope, store, fragment, fun)
+    end
+  end
+
+  defp miss(scope, store, fragment, fun) do
+    with {:ok, value} <- compute(fun) do
+      case encode_put(scope, store, fragment, value) do
+        {:ok, entry} -> Scope.record(scope, entry)
+        {:error, _} -> Scope.record(scope, synthetic(scope, fragment))
+      end
+
+      {:ok, value}
+    end
+  end
+
+  # Get failed: fail open and do not put (the backend is suspect).
+  defp get_failed(scope, fragment, fun) do
+    with {:ok, value} <- compute(fun) do
+      Scope.record(scope, synthetic(scope, fragment))
+      {:ok, value}
+    end
+  end
+
+  defp encode_put(scope, store, fragment, value) do
+    with {:ok, {:ok, bytes}} <- safely(fn -> codec(scope, :encode, value) end),
+         {:ok, {:ok, entry}} <-
+           safely(fn -> Scope.call(store, :put, [fragment, bytes], scope) end) do
+      {:ok, entry}
+    else
+      _ -> {:error, :store_failed}
+    end
+  end
+
+  defp codec(%Scope{config: %{codec: nil}} = scope, fun, arg),
+    do: Scope.call(NoizuApiCore.Cache.JsonCodec, fun, [arg], scope)
+
+  defp codec(%Scope{config: %{codec: codec}} = scope, fun, arg),
+    do: Scope.call(codec, fun, [arg], scope)
+
+  defp compute(fun) do
+    case fun.() do
+      {:ok, value} -> {:ok, value}
+      {:error, reason} -> {:error, reason}
+      value -> {:ok, value}
+    end
+  rescue
+    e -> {:error, e}
+  end
+
+  defp safely(fun) do
+    {:ok, fun.()}
+  rescue
+    e -> {:error, e}
+  catch
+    kind, reason -> {:error, {kind, reason}}
+  end
+
+  defp relabel(%{"status" => _} = entry, status), do: Map.put(entry, "status", status)
+  defp relabel(entry, status), do: Map.put(entry, :status, status)
+
+  # Contract section 4.1.
+  defp synthetic(%Scope{request_id: request_id}, %Fragment{group: group}) do
+    %{
+      status: "bypass",
+      layer: if(group in [nil, ""], do: "default", else: group),
+      stored_at: DateTime.utc_now() |> DateTime.truncate(:second) |> DateTime.to_iso8601(),
+      expires_at: nil,
+      ttl_s: nil,
+      invalidation: [],
+      origin_request_id: request_id,
+      vtags: []
+    }
+  end
+
+  @doc """
+  Invalidate tags (contract 0.4 section 5). Calls the configured invalidator,
+  then the purger with the unique sorted `entity:id` keys. Returns `:ok`,
+  `{:error, :no_cache_scope}`, or the error of the invalidator (no purge) or
+  purger (the bump stays done).
+
+  `tags` are `NoizuApiCore.Cache.Tag`, `{entity, id}` or maps. opts:
+  `:scope` (default: the process scope).
+  """
+  @spec invalidate([Tag.t() | {term, term} | map], keyword) :: :ok | {:error, term}
+  def invalidate(tags, opts \\ []) do
+    case Keyword.get_lazy(opts, :scope, &scope/0) do
+      nil -> {:error, :no_cache_scope}
+      scope -> do_invalidate(scope, tags |> Enum.map(&Tag.cast/1) |> Enum.uniq())
+    end
+  end
+
+  defp do_invalidate(%Scope{config: config} = scope, tags) do
+    keys = tags |> Enum.map(&Tag.key/1) |> Enum.uniq() |> Enum.sort()
+
+    with :ok <- step(config.invalidator, :invalidate, tags, scope) do
+      step(config.purger, :purge, keys, scope)
+    end
+  end
+
+  defp step(nil, _fun, _arg, _scope), do: :ok
+
+  defp step(target, fun, arg, scope) do
+    case Scope.call(target, fun, [arg], scope) do
+      :ok -> :ok
+      {:error, _} = error -> error
+      other -> {:error, other}
+    end
+  end
+
+  @doc """
+  Revalidate without computing (contract 0.4 section 6): the weak ETag over
+  the fragments' current vtags and whether the request's `If-None-Match`
+  matches it. `{"", false}` without a scope or when a fragment's store lacks
+  `NoizuApiCore.Cache.Versioned`; `{:error, reason}` when `versions/2` fails.
+  Records nothing.
+  """
+  @spec revalidate(Plug.Conn.t(), [Fragment.t()]) ::
+          {String.t(), boolean} | {:error, term}
+  def revalidate(%Plug.Conn{} = conn, fragments) do
+    scope = scope(conn) || scope()
+
+    with %Scope{} <- scope,
+         stores when is_list(stores) <- versioned_stores(scope, fragments),
+         {:ok, vtags} <- collect_versions(scope, stores) do
+      etag = revalidate_etag(vtags)
+      {etag, ETag.matches?(get_req_header(conn, "if-none-match"), etag)}
+    else
+      nil -> {"", false}
+      :unsupported -> {"", false}
+      {:error, _} = error -> error
+    end
+  end
+
+  @doc "The weak ETag for `vtags`: `W/\"<md5 hex of the sorted, unique vtags joined by newline>\"`."
+  @spec revalidate_etag([String.t()]) :: String.t()
+  def revalidate_etag(vtags) do
+    digest =
+      vtags
+      |> Enum.uniq()
+      |> Enum.sort()
+      |> Enum.join("\n")
+      |> then(&:crypto.hash(:md5, &1))
+      |> Base.encode16(case: :lower)
+
+    "W/\"" <> digest <> "\""
+  end
+
+  defp versioned_stores(scope, fragments) do
+    pairs =
+      for f <- fragments do
+        {f, Map.get(scope.config.stores, f.group || "")}
+      end
+
+    if Enum.all?(pairs, fn {_f, s} -> Scope.exports?(s, :versions, 2) end),
+      do: pairs,
+      else: :unsupported
+  end
+
+  defp collect_versions(scope, pairs) do
+    Enum.reduce_while(pairs, {:ok, []}, fn {fragment, store}, {:ok, acc} ->
+      case safely(fn -> Scope.call(store, :versions, [fragment], scope) end) do
+        {:ok, {:ok, vtags}} -> {:cont, {:ok, acc ++ vtags}}
+        {:ok, {:error, _} = error} -> {:halt, error}
+        {:error, e} -> {:halt, {:error, e}}
+        {:ok, other} -> {:halt, {:error, other}}
+      end
+    end)
   end
 
   # -- entries ---------------------------------------------------------------
