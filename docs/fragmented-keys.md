@@ -1,186 +1,93 @@
 # api-core and Fragmented Keys
 
-Status as of 2026-12-17 (api-core TypeScript/Elixir 0.3.0 on develop, Go `go/v0.3.1`;
-fragmented-keys composite at `noizu-labs/fragmented-keys` `main` 0d714f2).
+Status as of 2026-12-18: api-core 0.4.0 (`go/v0.4.0`, `go/fragkeys/v0.1.0`), and
+Fragmented Keys FK-SPEC 2.0.0-draft.3 under review.
 
 ## Short answer
 
-**No. api-core does not use the Fragmented Keys library, in Go or any other
-language.** It does not compute cache keys, read or write a cache, or
-invalidate anything. It only **reports** what the application's cache did,
-in the `meta.cache` shape from SPEC §13.
+api-core is **fragment-aware** but does not depend on any cache library. The
+core defines what it needs from a cache: `Store`, `Invalidator`, `Purger`,
+`Codec`, `Policy` and the optional `Versioned`. It runs the flow (bypass, get,
+compute, put, record, report) and turns what happened into `meta.cache`,
+`Surrogate-Key` and `Vary` on the response. Fragmented Keys plugs in through
+an **optional adapter that ships with api-core**:
+- Go: nested module `github.com/noizu-labs/api-core/go/fragkeys`, package
+  `fkstore`;
+- Elixir and TypeScript: adapters follow once the Fragmented Keys Elixir and
+  Node implementations are published.
 
-Fragmented Keys is the layer that *does* the caching work: composite keys
-and version-based invalidation. The two fit together, but nothing connects
-them yet, and the Go port can't simply be imported today (see the gaps
-section).
+- Contract: `docs/contract-0.4.md`; vectors: `fixtures/vectors/cache-0.4.json`.
+- Fragmented Keys standard: `spec/fk-spec-2.md` in
+  `noizu-labs-fragmented-keys/fragmented-keys`, with its conformance suite
+  (TCK) in `spec/tck/`.
 
-## Who does what
-
-```mermaid
-flowchart LR
-  H[HTTP handler] -->|build key from tags| FK[fragmented-keys<br/>Key / KeyRing / tags]
-  FK -->|version lookups, MGET| R[(Redis / memory)]
-  H -->|get / set value under key| R
-  H -->|one CacheEntry per fragment| AC[api-core<br/>AggregateCache / ItemCache]
-  AC -->|meta.cache, _cache, Surrogate-Key| RESP[Envelope response]
-```
+## Who owns what
 
 | Concern | Owner |
 | --- | --- |
-| Composite cache key = MD5(`Name_Group:tTag:vVer…`) | fragmented-keys |
-| Per-tag version store, `Increment` invalidation | fragmented-keys |
-| Cache backends (memory, Redis, django-redis byte compat) | fragmented-keys |
-| Reporting hit/miss/partial, age, expiry, TTL, invalidation methods | api-core (§13.1, §13.3) |
-| `?include=cache.items` / `X-Cache-Diagnostic` / `cache.vtags` / `no-cache` bypass toggles | api-core (§13.2–13.4, App. A) |
-| `Surrogate-Key` / `Cache-Tag` headers for CDN purge | api-core (§13.2) |
-| Storing `stored_at` / `origin_request_id` next to a cached value | **nobody yet** (gap 4) |
+| Get-or-compute flow, fail-open, request scope, `meta.cache` aggregation, Surrogate-Key/Vary, overrides | api-core core |
+| Built-in `MemoryStore`, for tests, demos and single-process apps | api-core core |
+| Composite keys, tag versions, invalidation by version bump, storage handlers | Fragmented Keys |
+| Mapping api-core fragments onto Fragmented Keys keys, plus the `<key>:meta` sidecar | the adapter (`go/fragkeys`) |
+| CDN purge | the app (a `Purger` it wires in) |
 
-## What api-core provides (all three languages)
-
-- `CacheEntry` describes one cached fragment: `status`, `layer`, `stored_at`,
-  `expires_at`, `ttl_s`, `invalidation`, `origin_request_id`, `vtags`.
-- `AggregateCache(entries, {now, vtags})` turns those entries into the one
-  §13.3 `meta.cache` object. Mixed hit/miss gives `partial`. It takes the
-  earliest expiry, the oldest entry's age and origin request, and the union
-  of vtags; vtags are shown only when asked and allowed.
-- `ItemCache` / `WithItemCache` add a per-item `_cache` object for
-  `?include=cache.items` or `X-Cache-Diagnostic: items`.
-- `CacheDiagnostics(request)` reads the toggles and returns the `Vary` additions.
-- `FormatVtag` / `ParseVtag` handle the `entity:id@v<version>` form, and
-  `SurrogateKeys` / the render options turn vtags into a `Surrogate-Key`
-  (space-separated) or `Cache-Tag` (comma-separated) header.
-- Golden vectors: `fixtures/vectors/cache.json`. The contract is
-  `docs/contract-0.3.md` §4.
-
-The fragments in "fragmented" map one-to-one onto api-core's entries. A
-response built from several cached pieces reports one `CacheEntry` per
-piece. The aggregate then says whether the response was a full hit, a full
-miss, or `partial`.
-
-## What Fragmented Keys provides (Go port)
-
-`Projects/fragmented-keys/go`, package `fragkeys`, plus `pyfloat`,
-`pypickle` and `djangoredis` for byte-for-byte compatibility with the Django
-service that shares the cache.
-
-- `NewKey(name, tags...)`, `WithGroupID`, `Raw`, `String` (MD5 hex), and the
-  `KeyRing` templates.
-- Standard tags (versioned, mutable; versions are seeded from microtime as
-  float64) and constant tags (pinned versions). `Increment` bumps a version,
-  so every key built from that tag now hashes differently. Old entries are
-  never deleted; they expire under their TTL.
-- `CacheHandler` (`Get` / `Set` / `GetMulti`), with a memory handler and a
-  Redis handler. Version lookups for one key take one round trip per handler.
-
-## How the concepts map
-
-| Fragmented Keys | api-core `CacheEntry` / `meta.cache` |
-| --- | --- |
-| Value found under the composite key | `status: "hit"` |
-| Value absent, then computed and `Set` | `status: "miss"` (`stored_at` = now, `origin_request_id` = this request) |
-| Handler group (`redis`, `memory`) | `layer` |
-| TTL passed to `Set` | `ttl_s`, `expires_at` = stored_at + ttl, `invalidation` contains `"ttl"` |
-| Any standard (non-constant) tag in the key | `invalidation` contains `"vtag"` |
-| Tag `(tag, instance)` at version `v` | vtag `tag:instance@v<v>` |
-| Tag base name (`User`) and instance (`42`) | `Surrogate-Key: User:42` |
-| Several keys used for one response | several entries, then `AggregateCache` |
-
-A version bump is the "vtag" invalidation in SPEC §13.1, so the two models
-agree on what invalidation means. What doesn't line up yet is the encoding.
-
-## Gaps that block using them together
-
-1. **The Go module can't be fetched.** `go/go.mod` declares
-   `module github.com/noizu-labs/fragmented-keys-go`, and that repository
-   does not exist (GitHub 404). The upstream it came from,
-   `noizu-labs-scaffolding/fragmented-keys-go`, has no tags. Inside the
-   composite repo the module path would have to be
-   `github.com/noizu-labs/fragmented-keys/go`, released with `go/vX.Y.Z`
-   tags (the same scheme as api-core). Until one of those is fixed,
-   consumers can only use it through a `replace` directive or a copied
-   source tree, and the README's `go get` line fails.
-2. **Version format.** Fragmented Keys versions are floats in CPython
-   `repr` spelling (`1748000000000.0`, `5.0`). api-core's `ParseVtag`
-   accepts only digits after `@v`, following the SPEC §13.2 example
-   `user:42@v17`. Two options:
-   - **(a) Recommended:** widen `ParseVtag` to `@v<digits>[.<digits>]`.
-     SPEC §13.2 doesn't require integers, and the vtag is display and purge
-     metadata, not the cache key.
-   - **(b)** Render the version some other way just for the vtag. This
-     loses precision and is easy to get wrong.
-
-   Neither option touches the composite key itself, so Django compatibility
-   is unaffected.
-3. **Tag name and instance aren't exposed.** `Tag.Name()` returns
-   `{tag}_{instance}{prefix}` (for example `User_42GNP`), and that can't be
-   split back reliably. A vtag or Surrogate-Key needs `tag` and `instance`
-   separately, which are unexported fields of `baseTag`. Fragmented Keys
-   needs `TagName()` / `Instance()` accessors, or a `Vtag(ctx)` method.
-4. **No per-entry metadata store.** §13.1 requires `stored_at` and
-   `origin_request_id` for every entry, and Fragmented Keys stores only the
-   value. Wrapping the value in an object would change the bytes and break
-   the django-redis compatibility the Go port exists for. Store a small
-   sidecar key instead (`<compositeKey>:meta` holding `{stored_at,
-   origin_request_id, ttl_s}`), written in the same `Set` and read in the
-   same `GetMulti` round trip. This is optional: without it the bridge can
-   only report `stored_at` and age for misses.
-5. **Dependency direction.** api-core Go is stdlib-only on go 1.23, which is
-   what keeps it cheap to vendor. `fragkeys` needs go 1.25 and go-redis.
-   api-core must not import `fragkeys`. Any bridge has to depend on both,
-   so it belongs on the Fragmented Keys side, or in the app.
-
-## Recommended integration
-
-Put a small bridge package in the Fragmented Keys repo, for example
-`fragmented-keys/go/apicache`. It would import `fragkeys` and
-`github.com/noizu-labs/api-core/go`; api-core itself stays unchanged and
-dependency-free. Sketch:
+## Using it (Go)
 
 ```go
-// Entry describes one Get-or-compute against a fragmented key.
-func Entry(ctx context.Context, k *fragkeys.Key, hit bool, layer string,
-	meta *Meta /* from the sidecar, nil if absent */, ttl time.Duration,
-	requestID string, now time.Time) (apicore.CacheEntry, error)
+cache := apicore.Cache{
+	Stores:      map[string]apicore.Store{"": fkstore.New(handler)},
+	Invalidator: fkstore.New(handler),
+}
+http.Handle("/", apicore.RequestIDMiddleware(apicore.CacheMiddleware(mux, cache)))
 
-// Vtags returns "tag:instance@v<version>" for every standard tag in k.
-func Vtags(ctx context.Context, k *fragkeys.Key) ([]string, error)
-
-// GetOrSet runs the usual cache-aside flow and records the sidecar.
-func GetOrSet(ctx context.Context, h fragkeys.CacheHandler, k *fragkeys.Key,
-	ttl time.Duration, compute func() (string, error)) (val string, e apicore.CacheEntry, err error)
+u, err := apicore.Fetch(ctx, apicore.Fragment{Name: "user", Tags: []apicore.Tag{{"user", id}}, TTL: time.Minute},
+	func() (User, error) { return db.User(ctx, id) })
+// … apicore.Respond fills meta.cache and Surrogate-Key from the scope.
+apicore.Invalidate(ctx, apicore.Tag{"user", id}) // on mutation
 ```
 
-A handler then does:
+Working example: `demo/go`, endpoints `/cached/users/{id}` and `:touch`.
+`demo/cache-smoke.sh` checks miss → hit → 304 → invalidate → miss.
 
-```go
-val, entry, err := apicache.GetOrSet(ctx, redisHandler, key, 10*time.Minute, load)
-diag := apicore.CacheDiagnostics(r)
-cacheMeta, _ := apicore.AggregateCache([]apicore.CacheEntry{entry},
-	apicore.CacheOptions{Now: time.Now(), Vtags: diag.Vtags})
-meta := apicore.MetaFromRequest(r, "2026-12-01")
-meta.Cache = cacheMeta
-env, _ := apicore.One(user, apicore.WithMeta(meta))
-apicore.Respond(w, r, &env, apicore.WithSurrogateKeys(entry.Vtags))
-```
+## Giving up control
 
-The order of work, smallest first:
+Explicit options always win, with or without a scope:
+- `WithCacheMeta`, `WithoutCacheMeta`, `WithoutSurrogateKeys`, or explicit
+  `WithSurrogateKeys`/`WithCacheTag`;
+- `WithoutCache(ctx)` and `CacheScope.Disable()`;
+- a `ReadOnly()` store for caches another service owns;
+- a custom `Codec`, e.g. pickle bytes shared with Django;
+- `Policy` for bypass and vtag visibility.
 
-| # | Repo | Change |
-| --- | --- | --- |
-| 1 | fragmented-keys | Fix the Go module path (`github.com/noizu-labs/fragmented-keys/go`) and tag `go/v0.1.0`. Fix the README `go get` line. |
-| 2 | fragmented-keys | Add `TagName()` / `Instance()` (or `Vtag(ctx)`) on tags. |
-| 3 | api-core | Widen `ParseVtag` to accept a decimal version, update `cache.json` vectors and the contract §4.3, in all three languages. |
-| 4 | fragmented-keys | `go/apicache` bridge with the optional sidecar metadata, and tests against api-core's golden cache vectors. |
-| 5 | consumers | Adopt it in the service that shares the Django cache. |
+Not installing `CacheMiddleware` turns the feature off, and the 0.3 builders
+still work by hand.
 
-The same bridge pattern applies to the Elixir (`fragmented_keys`) and
-TypeScript ports. Their bridges import `noizu_api_core` and
-`@noizu/api-core` the same way, and api-core never imports a cache library.
+## Fragmented Keys profiles
 
-## Not planned in api-core
+- **FK/1** (today's default in every implementation):
+  - float versions;
+  - insertion-order tags;
+  - read-then-write increments.
+  The adapter (`go/fragkeys` v0.1.0 on `fragmented-keys-go` v0.1.0) sorts tags
+  itself. api-core accepts decimal vtags (`go/v0.3.2`) for FK/1 versions.
+- **FK/2** (FK-SPEC 2.0, opt-in):
+  - **Versions:** int64, `(ms − 2026-01-01Z) × 10`, seeded with SET NX and
+    bumped by an atomic incr.
+  - **Tags:** canonical sorted and deduplicated; percent-encoded; `fk2:`
+    marker; an implicit epoch tag.
+  - **Version-key TTLs:** a 21-day default, a per-kind table, and an override
+    on increment.
+  - **Metadata:** the sidecar; MD5 digest.
+  - **Status:** the Go and Python implementations pass the TCK (100/100 on
+    Redis) and interoperate on a shared Redis (Go↔Python 16/16). They wait on
+    sign-off of the spec PR.
 
-- Cache storage engines or a cache-aside helper. Those live with Fragmented
-  Keys or the app, so api-core stays a format library.
-- Computing composite keys. MD5 key derivation is the Fragmented Keys
-  family's contract, kept identical across eight ports and Django.
+Once FK/2 is released, `go/fragkeys` moves to it:
+- canonical order comes from Fragmented Keys;
+- `Invalidate` uses the atomic increment;
+- the sidecar format follows spec §16.
+
+## Not in api-core
+
+- Cache engines, or computing composite keys. Those belong to Fragmented Keys.
+- CDN purge implementations. The app wires its own `Purger`.
