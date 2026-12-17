@@ -112,10 +112,18 @@ const aggregate = [
     expect: { status: "hit", layer: "redis", stored_at: "2026-12-17T12:00:05Z", expires_at: "2026-12-17T12:09:00Z", ttl_s: 600, age_s: 0, invalidation: ["ttl"], origin_request_id: "7Xq9mPz2KcB4" } },
 ];
 const vtagVectors = {
-  format: [{ entity: "user", id: "42", version: 17, tag: "user:42@v17" }, { entity: "doc", id: "a:b", version: 1, tag: "doc:a:b@v1" }],
-  parse_ok: [{ tag: "user:42@v17", entity: "user", id: "42", version: 17 }, { tag: "doc:a:b@v1", entity: "doc", id: "a:b", version: 1 }],
-  parse_error: ["user42@v1", "user:42", "user:42@v", "user:42@vx", ":42@v1", "user:@v1", "user:42@v-1"],
-  surrogate_keys: { vtags: ["user:42@v17", "org:7@v3", "user:42@v18"], surrogate_key: "org:7 user:42", cache_tag: "org:7,user:42" },
+  format: [{ entity: "user", id: "42", version: 17, tag: "user:42@v17" }, { entity: "doc", id: "a:b", version: 1, tag: "doc:a:b@v1" },
+    { entity: "User", id: "42", version_text: "1748000000000.1", tag: "User:42@v1748000000000.1" }],
+  parse_ok: [{ tag: "user:42@v17", entity: "user", id: "42", version: 17 }, { tag: "doc:a:b@v1", entity: "doc", id: "a:b", version: 1 }]
+    .map((p) => ({ ...p, version_text: String(p.version) }))
+    .concat([
+      { tag: "User:42@v1748000000000.1", entity: "User", id: "42", version: null, version_text: "1748000000000.1" },
+      { tag: "doc:a:b@v5.199999999999999", entity: "doc", id: "a:b", version: null, version_text: "5.199999999999999" },
+      { tag: "doc:a@v5.0", entity: "doc", id: "a", version: null, version_text: "5.0" },
+    ]),
+  parse_error: ["user42@v1", "user:42", "user:42@v", "user:42@vx", ":42@v1", "user:@v1", "user:42@v-1",
+    "user:42@v1.", "user:42@v.5", "user:42@v1.2.3", "user:42@v1e5"],
+  surrogate_keys: { vtags: ["user:42@v17", "org:7@v3", "user:42@v18", "User:42@v1748000000000.1", "doc:a:b@v5.199999999999999"], surrogate_key: "User:42 doc:a:b org:7 user:42", cache_tag: "User:42,doc:a:b,org:7,user:42" },
 };
 const diagnostics = [
   { name: "none", query: {}, headers: {}, allow_vtags: false, expect: { items: false, vtags: false, bypass: false, vary: [] } },

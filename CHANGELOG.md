@@ -2,6 +2,10 @@
 
 ## typescript
 
+## Unreleased
+- vtag versions may be decimal (Fragmented Keys float versions): `parseVtag` accepts `[0-9]+(\.[0-9]+)?` after the last `@v` (no sign/exponent/leading or trailing dot); new `versionText` is the exact text, `version` stays the integer for integer versions and is `Number(text)` for decimals; `formatVtag` also accepts a grammar-valid version string (rendered verbatim, else TypeError). `surrogateKeys` strips decimal versions too. Shared vectors extended.
+
+
 ## 0.3.0 — 2026-12-17
 - Signed cursor codec (`createCursorCodec`, Web Crypto, async; `filterHash`, `parsePageParams`, `linkHeader`), `ApiError`/`problemFromError`/`failureFromError`/`registerError`/`fieldIssue`, cache metadata (`aggregateCache`, `itemCache`, `withItemCache`, `cacheDiagnostics`, vtags, Surrogate-Key/Cache-Tag), `addObserver`, `propagationHeaders`, new `@noizu/api-core/node` entry (`runWithIdentity`, `currentIdentity`, `propagatingFetch`); linear-time email PII heuristic (CodeQL); dev deps on vitest 4.1.12 (npm audit 0) (134 tests) (#9, #10).
 
@@ -12,6 +16,10 @@
 - Initial implementation: envelope types, builders, error-code catalog (generated) and validators; request-identity + net/http-style `respond()`/`parseEnvelope` server adapter; fixture-driven test suite (48 tests).
 
 ## go
+
+## Unreleased
+- vtag versions may be decimal (Fragmented Keys float versions): `ParseVtag` accepts `[0-9]+(\.[0-9]+)?` after the last `@v` (no sign/exponent/leading or trailing dot); new `Vtag.VersionText` is the exact text, `Version` stays the integer for integer versions and is 0 for decimals; new `FormatVtagText(entity, id, versionText)` renders a grammar-valid version verbatim (`FormatVtag` unchanged). `SurrogateKeys` strips decimal versions too. Shared vectors extended.
+
 
 ## 0.3.1 — 2026-12-17 (tag `go/v0.3.1`)
 - swag (swaggo) struct tags on the envelope, problem, meta, page, batch and resource types: inline enums for outcome/severity/category/cache status/invalidation, `x-nullable` on `data`/`pagination`/`meta.cache`/`expires_at`/`ttl_s`/`next`/`prev`, `swaggertype:"object"` for problem `args`, examples throughout. No import of swag; verified with `swag init --parseDependency --parseVendor` (v1.16.4) on a vendored consumer using `Typed[User]` / `Typed[[]User]`. README section added.
@@ -26,6 +34,10 @@
 - Initial implementation: envelope types, builders, generated error-code catalog and validators; net/http adapter — envelope writer, request-identity middleware, problem+json negotiation; fixture-driven test suite (42 tests).
 
 ## elixir
+
+## Unreleased
+- vtag versions may be decimal (Fragmented Keys float versions): `parse_vtag` accepts `[0-9]+(\.[0-9]+)?` after the last `@v` (no sign/exponent/leading or trailing dot); new `version_text` is the exact text, `version` stays the integer for integer versions and is a float for decimals; `format_vtag` also accepts a grammar-valid version string (rendered verbatim, else ArgumentError). `surrogate_keys` strips decimal versions too. Shared vectors extended.
+
 
 ## 0.3.0 — 2026-12-17
 - `Cursor` codec + `filter_hash`, `Page.parse_params/2` + `link_header/2`, `Context` (process identity + Logger metadata), `Client.propagation_headers`/`attach` (Req, optional)/`decode`, `Error`, `Changeset.to_issues`/`failure` (Ecto, optional), `Controller.render_envelope` + `FallbackController`, `Cache` helpers (aggregate, item cache, diagnostics, vtags, Surrogate-Key/Cache-Tag), `:telemetry` request start/stop; new dep `telemetry`, optional `req`/`ecto` (95 tests) (#9, #12).
