@@ -3,9 +3,13 @@ module github.com/noizu-labs/api-core/go/fragkeys
 go 1.25.0
 
 require (
-	github.com/noizu-labs-fragmented-keys/fragmented-keys-go v0.1.0
+	github.com/noizu-labs-fragmented-keys/fragmented-keys-go v0.2.0
 	github.com/noizu-labs/api-core/go v0.4.0
+	github.com/redis/go-redis/v9 v9.22.0
 )
 
-// v0.4.0 of core is not tagged yet; resolve it from the sibling directory.
-replace github.com/noizu-labs/api-core/go => ../
+require (
+	github.com/cespare/xxhash/v2 v2.3.0 // indirect
+	go.uber.org/atomic v1.11.0 // indirect
+	golang.org/x/sys v0.30.0 // indirect
+)

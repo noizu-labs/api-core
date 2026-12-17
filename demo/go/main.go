@@ -13,8 +13,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/djangoredis"
-	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fragkeys"
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fk2"
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fk2redis"
 	apicore "github.com/noizu-labs/api-core/go"
 	fkstore "github.com/noizu-labs/api-core/go/fragkeys"
 	"github.com/redis/go-redis/v9"
@@ -449,15 +449,15 @@ func (s *server) touch(w http.ResponseWriter, r *http.Request, id string) {
 	send(w, r, env, err)
 }
 
-// cacheHandler picks the FK handler: Redis (django-redis compatible) when
-// DEMO_REDIS_ADDR is set, else in-process memory.
-func cacheHandler() fragkeys.CacheHandler {
+// cacheHandler picks the FK/2 handler: Redis (fk2redis) when DEMO_REDIS_ADDR
+// is set, else in-process memory.
+func cacheHandler() fk2.Handler {
 	if addr := os.Getenv("DEMO_REDIS_ADDR"); addr != "" {
 		log.Printf("cache: redis at %s", addr)
-		return djangoredis.New(redis.NewClient(&redis.Options{Addr: addr}), djangoredis.WithGroupName("redis"))
+		return fk2redis.New(redis.NewClient(&redis.Options{Addr: addr}), "redis")
 	}
 	log.Printf("cache: in-process memory")
-	return fragkeys.NewMemoryHandler("memory")
+	return fk2.NewMemoryHandler("memory")
 }
 
 func main() {
