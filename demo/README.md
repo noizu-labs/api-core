@@ -51,3 +51,14 @@ that doesn't decode to that shape → `request.invalid_cursor`. Default limit 20
 **Problems** are built with the library's catalog-backed constructor so
 category/status/retryable/title come from `catalog/codes.json`; the demo only
 supplies `message`, `args`, `pointer`/`parameter`.
+
+## Cached endpoints (Go demo only, api-core 0.4 + Fragmented Keys)
+
+| Endpoint | Behaviour |
+| --- | --- |
+| `GET /cached/users/{id}` | `apicore.Fetch` under fragment `{name: user, tags: [user:{id}], ttl: 60s}` through the `go/fragkeys` adapter. `meta.cache.status` is `miss` first and `hit` after; `Surrogate-Key: user:{id}`; `ETag` from `apicore.Revalidate`; 304 when `If-None-Match` matches. |
+| `POST /cached/users/{id}:touch` | `apicore.Invalidate(user:{id})` bumps the Fragmented Keys tag version. 202 kind `empty`. The next GET is a `miss` with a new ETag. |
+
+Storage is Fragmented Keys' in-memory handler, or Redis when `DEMO_REDIS_ADDR=host:port`.
+Check it with `bash demo/cache-smoke.sh http://localhost:4102`, which also runs in CI.
+

@@ -94,7 +94,8 @@ export interface CacheDiagnosticsOptions {
   allowBypass?: boolean;
 }
 
-function headerGetter(headers: HeaderSource): (name: string) => string | null {
+/** Case-insensitive header lookup over any HeaderSource (internal helper, not re-exported from index). */
+export function headerGetter(headers: HeaderSource): (name: string) => string | null {
   if (headers instanceof Headers) return (n) => headers.get(n);
   const lower = new Map<string, string>();
   const entries: Iterable<[string, string]> = Array.isArray(headers) ? headers : Object.entries(headers);

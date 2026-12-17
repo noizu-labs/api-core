@@ -11,8 +11,13 @@ import (
 	"os"
 	"strings"
 	"sync"
+	"time"
 
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/djangoredis"
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fragkeys"
 	apicore "github.com/noizu-labs/api-core/go"
+	fkstore "github.com/noizu-labs/api-core/go/fragkeys"
+	"github.com/redis/go-redis/v9"
 )
 
 const apiVersion = "2026-12-01"
@@ -370,13 +375,101 @@ func (s *server) unavailable(w http.ResponseWriter, r *http.Request) {
 	fail(w, r, problem("dependency.unavailable", apicore.WithMessage("a downstream dependency is unavailable"), apicore.WithRetryAfterS(30)))
 }
 
+// ---- cached endpoints (api-core 0.4, Fragmented Keys adapter) ----
+
+// userFragment is the cached fragment for one user: tagged user:<id>, 60s TTL.
+func userFragment(id string) apicore.Fragment {
+	return apicore.Fragment{Name: "user", Tags: []apicore.Tag{{Entity: "user", ID: id}}, TTL: 60 * time.Second}
+}
+
+// cachedUser handles /cached/users/{ref}: GET {id} reads through the cache,
+// POST {id}:touch invalidates the user's tag. (A ServeMux wildcard must be a
+// whole segment, so the ":touch" verb is split off here.)
+func (s *server) cachedUser(w http.ResponseWriter, r *http.Request) {
+	ref := r.PathValue("ref")
+	if id, ok := strings.CutSuffix(ref, ":touch"); ok {
+		s.touch(w, r, id)
+		return
+	}
+	if r.Method != http.MethodGet {
+		methodNotAllowed(w, r, "GET")
+		return
+	}
+	s.st.mu.Lock()
+	var found *user
+	for _, u := range s.st.users {
+		if u.ID == ref {
+			c := u
+			found = &c
+		}
+	}
+	s.st.mu.Unlock()
+	if found == nil {
+		s.notFound(w, r)
+		return
+	}
+	f := userFragment(found.ID)
+	etag, matched, err := apicore.Revalidate(r.Context(), r, f)
+	if err != nil {
+		failWith(w, r, problem("dependency.unavailable", apicore.WithMessage("cache unavailable"), apicore.WithRetryAfterS(5)))
+		return
+	}
+	if matched {
+		apicore.WriteNotModified(w, r, etag)
+		return
+	}
+	// The resource version is the vtag digest, so the ETag header follows
+	// invalidation; a stored payload carries the version of its own key.
+	version := strings.Trim(strings.TrimPrefix(etag, "W/"), `"`)
+	v, err := apicore.Fetch(r.Context(), f, func() (map[string]any, error) {
+		res := found.resource()
+		if version != "" {
+			res["version"] = version
+		}
+		return res, nil
+	})
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	env, err := apicore.One(v, apicore.WithMeta(metaFor(r)))
+	send(w, r, env, err)
+}
+
+func (s *server) touch(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Method != http.MethodPost {
+		methodNotAllowed(w, r, "POST")
+		return
+	}
+	if err := apicore.Invalidate(r.Context(), apicore.Tag{Entity: "user", ID: id}); err != nil {
+		http.Error(w, err.Error(), http.StatusInternalServerError)
+		return
+	}
+	env, err := apicore.Empty(apicore.WithStatus(202), apicore.WithMeta(metaFor(r)))
+	send(w, r, env, err)
+}
+
+// cacheHandler picks the FK handler: Redis (django-redis compatible) when
+// DEMO_REDIS_ADDR is set, else in-process memory.
+func cacheHandler() fragkeys.CacheHandler {
+	if addr := os.Getenv("DEMO_REDIS_ADDR"); addr != "" {
+		log.Printf("cache: redis at %s", addr)
+		return djangoredis.New(redis.NewClient(&redis.Options{Addr: addr}), djangoredis.WithGroupName("redis"))
+	}
+	log.Printf("cache: in-process memory")
+	return fragkeys.NewMemoryHandler("memory")
+}
+
 func main() {
 	s := &server{st: newStore()}
+	fk := fkstore.New(cacheHandler())
+	cache := apicore.Cache{Stores: map[string]apicore.Store{"": fk}, Invalidator: fk}
 	mux := http.NewServeMux()
 	mux.HandleFunc("/users", s.users)
 	mux.HandleFunc("/users/{id}", s.one)
 	mux.HandleFunc("/users:batchCreate", s.batchCreate)
 	mux.HandleFunc("/simulate/unavailable", s.unavailable)
+	mux.HandleFunc("/cached/users/{ref}", s.cachedUser)
 	mux.HandleFunc("/", s.notFound)
 
 	port := os.Getenv("PORT")
@@ -384,5 +477,5 @@ func main() {
 		port = "4102"
 	}
 	log.Printf("demo-go listening on :%s", port)
-	log.Fatal(http.ListenAndServe(":"+port, apicore.RequestIDMiddleware(mux)))
+	log.Fatal(http.ListenAndServe(":"+port, apicore.RequestIDMiddleware(apicore.CacheMiddleware(mux, cache))))
 }
