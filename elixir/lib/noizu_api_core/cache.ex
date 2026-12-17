@@ -130,29 +130,52 @@ defmodule NoizuApiCore.Cache do
   end
 
   @doc "`entity:id@v<version>`."
-  @spec format_vtag(String.t(), String.t() | integer, non_neg_integer()) :: String.t()
+  @vtag_version ~r/\A[0-9]+(\.[0-9]+)?\z/
+
+  @spec format_vtag(String.t(), String.t() | integer, non_neg_integer() | float() | String.t()) ::
+          String.t()
+  def format_vtag(entity, id, version) when is_binary(version) do
+    unless Regex.match?(@vtag_version, version),
+      do: raise(ArgumentError, "vtag version #{inspect(version)} must match [0-9]+(\\.[0-9]+)?")
+
+    "#{entity}:#{id}@v#{version}"
+  end
+
   def format_vtag(entity, id, version), do: "#{entity}:#{id}@v#{version}"
 
   @doc """
   Split a vtag: `{:ok, %{entity:, id:, version:}}` or `{:error, :invalid_vtag}`.
-  The entity is the text before the first `:`, the version the digits after
-  the last `@v`, the id the text between them.
+  The entity is the text before the first `:`, the version the text after the
+  last `@v` (`[0-9]+(\.[0-9]+)?`), the id the text between them. `version_text`
+  is the exact text (authoritative); `version` is an integer for digit-only
+  versions and a float for decimal ones.
   """
   @spec parse_vtag(String.t()) ::
-          {:ok, %{entity: String.t(), id: String.t(), version: non_neg_integer()}}
+          {:ok,
+           %{
+             entity: String.t(),
+             id: String.t(),
+             version: non_neg_integer() | float(),
+             version_text: String.t()
+           }}
           | {:error, :invalid_vtag}
   def parse_vtag(tag) when is_binary(tag) do
     with {colon, 1} <- :binary.match(tag, ":"),
          [_ | _] = matches <- :binary.matches(tag, "@v"),
          {at, 2} <- List.last(matches),
          true <- colon > 0 and at > colon + 1,
-         digits = binary_part(tag, at + 2, byte_size(tag) - at - 2),
-         true <- Regex.match?(~r/\A[0-9]+\z/, digits) do
+         text = binary_part(tag, at + 2, byte_size(tag) - at - 2),
+         true <- Regex.match?(@vtag_version, text) do
       {:ok,
        %{
          entity: binary_part(tag, 0, colon),
          id: binary_part(tag, colon + 1, at - colon - 1),
-         version: String.to_integer(digits)
+         version:
+           if(String.contains?(text, "."),
+             do: String.to_float(text),
+             else: String.to_integer(text)
+           ),
+         version_text: text
        }}
     else
       _ -> {:error, :invalid_vtag}

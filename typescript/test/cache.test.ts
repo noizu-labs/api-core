@@ -42,11 +42,16 @@ describe("cache vectors (contract 4)", () => {
   });
 
   for (const f of v.vtags.format) {
-    it(`formatVtag ${f.tag}`, () => expect(formatVtag(f.entity, f.id, f.version)).toBe(f.tag));
+    it(`formatVtag ${f.tag}`, () => expect(formatVtag(f.entity, f.id, f.version_text ?? f.version)).toBe(f.tag));
   }
   for (const p of v.vtags.parse_ok) {
-    it(`parseVtag ok ${p.tag}`, () => expect(parseVtag(p.tag)).toEqual({ entity: p.entity, id: p.id, version: p.version }));
+    it(`parseVtag ok ${p.tag}`, () => expect(parseVtag(p.tag)).toEqual({
+      entity: p.entity, id: p.id, version: p.version ?? Number(p.version_text), versionText: p.version_text,
+    }));
   }
+  it("formatVtag rejects a malformed version string", () => {
+    for (const bad of ["", "1.", ".5", "1.2.3", "1e5", "-1", " 1"]) expect(() => formatVtag("a", "1", bad)).toThrow(TypeError);
+  });
   for (const tag of v.vtags.parse_error) {
     it(`parseVtag error ${tag}`, () => expect(() => parseVtag(tag)).toThrow(TypeError));
   }

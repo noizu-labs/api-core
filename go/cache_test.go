@@ -23,13 +23,15 @@ type cacheVec struct {
 			Entity  string `json:"entity"`
 			ID      string `json:"id"`
 			Version int    `json:"version"`
+			Text    string `json:"version_text"`
 			Tag     string `json:"tag"`
 		} `json:"format"`
 		ParseOK []struct {
 			Tag     string `json:"tag"`
 			Entity  string `json:"entity"`
 			ID      string `json:"id"`
-			Version int    `json:"version"`
+			Version *int   `json:"version"`
+			Text    string `json:"version_text"`
 		} `json:"parse_ok"`
 		ParseError    []string `json:"parse_error"`
 		SurrogateKeys struct {
@@ -114,17 +116,38 @@ func TestCacheVectorsAggregate(t *testing.T) {
 	}
 }
 
+func TestFormatVtagTextRejects(t *testing.T) {
+	for _, bad := range []string{"", "1.", ".5", "1.2.3", "1e5", "-1", " 1"} {
+		if _, err := FormatVtagText("a", "1", bad); err == nil {
+			t.Errorf("FormatVtagText(%q) should fail", bad)
+		}
+	}
+}
+
 func TestCacheVectorsVtags(t *testing.T) {
 	var v cacheVec
 	loadVectors(t, "cache.json", &v)
 	for _, c := range v.Vtags.Format {
-		if got := FormatVtag(c.Entity, c.ID, c.Version); got != c.Tag {
+		got := ""
+		if c.Text != "" {
+			var err error
+			if got, err = FormatVtagText(c.Entity, c.ID, c.Text); err != nil {
+				t.Errorf("format text %s: %v", c.Tag, err)
+			}
+		} else {
+			got = FormatVtag(c.Entity, c.ID, c.Version)
+		}
+		if got != c.Tag {
 			t.Errorf("format %s: got %s", c.Tag, got)
 		}
 	}
 	for _, c := range v.Vtags.ParseOK {
 		got, err := ParseVtag(c.Tag)
-		if err != nil || got != (Vtag{c.Entity, c.ID, c.Version}) {
+		want := 0
+		if c.Version != nil {
+			want = *c.Version
+		}
+		if err != nil || got != (Vtag{c.Entity, c.ID, want, c.Text}) {
 			t.Errorf("parse %s: %+v %v", c.Tag, got, err)
 		}
 	}

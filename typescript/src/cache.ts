@@ -134,24 +134,33 @@ export function cacheDiagnostics(
 // ── vtags and CDN tags (contract 4.3) ───────────────────────────────
 
 /** `entity:id@v<version>`. */
-export function formatVtag(entity: string, id: string, version: number): string {
+export function formatVtag(entity: string, id: string, version: number | string): string {
+  if (typeof version === "string" && !VTAG_VERSION.test(version)) {
+    throw new TypeError(`formatVtag: version "${version}" must match [0-9]+(\\.[0-9]+)?`);
+  }
   return `${entity}:${id}@v${version}`;
 }
+
+/** Version grammar after the last `@v`: digits, optionally one `.` and more digits. */
+const VTAG_VERSION = /^[0-9]+(\.[0-9]+)?$/;
 
 export interface Vtag {
   entity: string;
   id: string;
+  /** Integer for digit-only versions; `Number(versionText)` for decimal ones. */
   version: number;
+  /** The exact version text (authoritative; `"5.0"` and `"5"` differ here). */
+  versionText: string;
 }
 
-/** Parse `entity:id@v<n>`; throws TypeError when malformed. */
+/** Parse `entity:id@v<n>` (n integer or decimal); throws TypeError when malformed. */
 export function parseVtag(tag: string): Vtag {
   const colon = tag.indexOf(":");
   const at = tag.lastIndexOf("@v");
   if (colon > 0 && at > colon + 1) {
-    const digits = tag.slice(at + 2);
-    if (/^[0-9]+$/.test(digits)) {
-      return { entity: tag.slice(0, colon), id: tag.slice(colon + 1, at), version: Number(digits) };
+    const text = tag.slice(at + 2);
+    if (VTAG_VERSION.test(text)) {
+      return { entity: tag.slice(0, colon), id: tag.slice(colon + 1, at), version: Number(text), versionText: text };
     }
   }
   throw new TypeError(`parseVtag: malformed vtag "${tag}"`);

@@ -276,10 +276,20 @@ vector. Go takes `*http.Request`, Elixir `Plug.Conn`, TypeScript a
 
 ### 4.3 vtags and CDN tags
 
-- `formatVtag(entity, id, version)` ⇒ `entity:id@v<version>`.
+- `formatVtag(entity, id, version)` ⇒ `entity:id@v<version>`. The version
+  may be an integer, or text matching the version grammar below (rendered
+  verbatim; Go: `FormatVtagText`). Malformed text is an error.
+- Version grammar (after the LAST `@v`): `[0-9]+(\.[0-9]+)?` — digits,
+  optionally one dot and more digits (Fragmented Keys float versions in
+  CPython repr spelling, e.g. `1748000000000.1`, `5.0`,
+  `5.199999999999999`). No sign, exponent, leading/trailing dot or spaces.
 - `parseVtag(tag)`: entity = text before the first `:` (non-empty);
-  version = digits after the last `@v` (non-negative integer); id = the
-  text between (non-empty). Otherwise an error. MUST match `vtags`.
+  version = text after the last `@v`, matching the grammar; id = the text
+  between (non-empty). Otherwise an error. MUST match `vtags`.
+  Result: `versionText` / `VersionText` / `version_text` is the EXACT
+  version string and is authoritative (`5` and `5.0` differ). The integer
+  `version` is unchanged for digit-only versions; for decimals it is
+  TS `Number(text)`, Go `0`, Elixir a float.
 - `surrogateKeys(vtags)` ⇒ unversioned tags, unique, sorted. Header value:
   `Surrogate-Key` space-separated, `Cache-Tag` comma-separated (no spaces).
 - The render adapters accept an option to emit `Surrogate-Key` (default)
