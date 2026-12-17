@@ -68,9 +68,10 @@ How the scope is installed and found:
   (AsyncLocalStorage). `envelopeResponse`/`respond` accept
   `init.cacheScope`; under `/node` they fall back to `currentCacheScope()`.
 
-`WithoutCache(ctx)` (Go) / `NoizuApiCore.Cache.disable()` (Elixir) /
-`scope.disable()` (TS) sets `disabled`: later `Fetch` calls compute and
-record nothing.
+`WithoutCache(ctx)` (Go: returns a derived context, so only calls made
+with it skip the cache; `CacheScope.Disable()` disables the whole request) /
+`NoizuApiCore.Cache.disable()` (Elixir) / `scope.disable()` (TS) sets
+`disabled`: later `Fetch` calls compute and record nothing.
 
 ## 4. Fetch — normative algorithm
 
@@ -136,7 +137,12 @@ Vectors `revalidate_etag` (vtags → etag) and `revalidate_match`.
 ## 7. Rendering integration
 
 When the response is rendered (`Respond`/`WriteEnvelope`, `Plug.Render`,
-`envelopeResponse`/`respond`) and a scope exists:
+`envelopeResponse`/`respond`). **Explicit options always apply, with or
+without a scope** (rules 1–2 and the explicit/`WithoutSurrogateKeys`
+header options); the scope-derived parts (rule 4, automatic
+Surrogate-Key, Vary) apply only when a scope exists. Entries recorded after
+the response is rendered (e.g. by a goroutine/task that outlives the handler)
+are not reported.
 
 **`meta.cache`** — precedence, first that applies:
 1. `WithCacheMeta(m)` option → `m`.
@@ -187,7 +193,8 @@ Fragmented Keys.
 
 | Concept | Go | TypeScript | Elixir |
 | --- | --- | --- | --- |
-| Fetch | `Fetch[T](ctx, f, compute)` | `scope.fetch<T>(f, compute)`; `/node`: `fetchFragment` | `NoizuApiCore.Cache.fetch(f, fun, opts \\ [])` → `{:ok, v} \| {:error, e}` |
+| Lookup type | `CacheLookup` (0.3 already exports `func Lookup`) | `Lookup` | `NoizuApiCore.Cache.Lookup` |
+| Fetch | `Fetch[T](ctx, f, compute func() (T, error))` | `scope.fetch<T>(f, compute)`; `/node`: `fetchFragment` | `NoizuApiCore.Cache.fetch(f, fun, opts \\ [])` → `{:ok, v} \| {:error, e}` |
 | Invalidate | `Invalidate(ctx, tags...)` | `scope.invalidate(...tags)`; `/node`: `invalidateTags` | `NoizuApiCore.Cache.invalidate(tags)` |
 | Revalidate | `Revalidate(ctx, r, fs...)` | `scope.revalidate(...fs)` | `NoizuApiCore.Cache.revalidate(conn, fragments)` |
 | Scope install | `CacheMiddleware` | `createCacheScope` / `runWithCacheScope` | `plug NoizuApiCore.Plug.Cache` |

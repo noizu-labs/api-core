@@ -52,6 +52,9 @@ const render = [
   rv("scope entries aggregate", {}, { meta_cache: "aggregate", surrogate: "auto" }),
   rv("no entries leaves meta.cache unchanged", { entries: 0 }, { meta_cache: "unchanged", surrogate: "none" }),
   rv("no scope leaves everything unchanged", { scope: false }, { meta_cache: "unchanged", surrogate: "none" }),
+  rv("explicit WithCacheMeta applies without a scope", { scope: false, option: "cache_meta" }, { meta_cache: "option", surrogate: "none" }),
+  rv("explicit WithoutCacheMeta applies without a scope", { scope: false, option: "no_cache_meta", handler_meta: true }, { meta_cache: "null", surrogate: "none" }),
+  rv("explicit surrogate option applies without a scope", { scope: false, surrogate_option: "explicit" }, { meta_cache: "unchanged", surrogate: "explicit" }),
   rv("explicit surrogate option wins over scope", { surrogate_option: "explicit" }, { meta_cache: "aggregate", surrogate: "explicit" }),
   rv("WithoutSurrogateKeys suppresses the header", { surrogate_option: "without" }, { meta_cache: "aggregate", surrogate: "none" }),
 ];
