@@ -5,13 +5,17 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
 	"regexp"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
-	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fragkeys"
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fk2"
+	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fk2redis"
 	apicore "github.com/noizu-labs/api-core/go"
+	"github.com/redis/go-redis/v9"
 )
 
 func frag(tags ...apicore.Tag) apicore.Fragment {
@@ -22,7 +26,7 @@ var user42 = apicore.Tag{Entity: "user", ID: "42"}
 
 func TestMissHitInvalidateMiss(t *testing.T) {
 	ctx := context.Background()
-	s := New(fragkeys.NewMemoryHandler("memory"))
+	s := New(fk2.NewMemoryHandler("memory"))
 	f := frag(user42)
 	if _, ok, err := s.Get(ctx, f); ok || err != nil {
 		t.Fatalf("cold Get = %v, %v; want miss", ok, err)
@@ -43,31 +47,31 @@ func TestMissHitInvalidateMiss(t *testing.T) {
 	}
 }
 
-var vtagRE = regexp.MustCompile(`^user:42@v\d+(\.\d+)?$`)
+var vtagRE = regexp.MustCompile(`^user:42@v\d+$`)
 
 func TestVtagsChangeAfterInvalidate(t *testing.T) {
 	ctx := context.Background()
-	s := New(fragkeys.NewMemoryHandler("memory"))
+	s := New(fk2.NewMemoryHandler("memory"))
 	f := frag(user42)
-	before, err := s.Versions(ctx, f)
+	before, err := userVtags(s, f)
 	if err != nil || len(before) != 1 || !vtagRE.MatchString(before[0]) {
 		t.Fatalf("Versions = %v, %v", before, err)
 	}
-	again, _ := s.Versions(ctx, f)
+	again, _ := userVtags(s, f)
 	if again[0] != before[0] {
 		t.Fatalf("Versions unstable: %v vs %v", before, again)
 	}
 	if err := s.Invalidate(ctx, user42); err != nil {
 		t.Fatal(err)
 	}
-	after, _ := s.Versions(ctx, f)
+	after, _ := userVtags(s, f)
 	if after[0] == before[0] || !vtagRE.MatchString(after[0]) {
 		t.Fatalf("vtag did not change: %v -> %v", before, after)
 	}
 }
 
 func TestSidecarFields(t *testing.T) {
-	h := fragkeys.NewMemoryHandler("memory")
+	h := fk2.NewMemoryHandler("memory")
 	clock := time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC)
 	s := New(h, Now(func() time.Time { return clock }))
 	f := frag(user42)
@@ -86,8 +90,11 @@ func TestSidecarFields(t *testing.T) {
 		t.Fatal("no request id")
 	}
 
-	key, _, _ := s.resolve(context.Background(), f)
-	raw, ok, _ := h.Get(context.Background(), key+":meta")
+	r, _ := s.resolve(context.Background(), f)
+	raw, ok, _ := h.Get(context.Background(), fk2.SidecarKey(r.Digest))
+	if raw != fk2.MarshalMeta(fk2.Meta{StoredAt: time.Date(2026, 12, 17, 12, 0, 0, 0, time.UTC), OriginRequestID: origin, TTLSeconds: ptr(int64(60))}) {
+		t.Fatalf("sidecar not in spec 16.2 format: %s", raw)
+	}
 	if !ok {
 		t.Fatal("sidecar not written")
 	}
@@ -111,15 +118,15 @@ func TestSidecarFields(t *testing.T) {
 
 func TestMissingSidecarFromOtherService(t *testing.T) {
 	ctx := context.Background()
-	h := fragkeys.NewMemoryHandler("memory")
+	h := fk2.NewMemoryHandler("memory")
 	clock := time.Date(2026, 12, 17, 9, 0, 0, 0, time.UTC)
 	s := New(h, Now(func() time.Time { return clock }))
 	f := frag(user42)
-	key, _, err := s.resolve(ctx, f)
+	r, err := s.resolve(ctx, f)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Set(ctx, key, `{"planted":true}`, time.Minute); err != nil { // "another service" wrote it
+	if err := h.Set(ctx, r.Digest, `{"planted":true}`, fk2.TTLSeconds(60)); err != nil { // "another service" wrote it
 		t.Fatal(err)
 	}
 	lk, ok, _ := s.Get(ctx, f)
@@ -132,18 +139,18 @@ func TestMissingSidecarFromOtherService(t *testing.T) {
 
 func TestReadOnlyWritesNothing(t *testing.T) {
 	ctx := context.Background()
-	h := fragkeys.NewMemoryHandler("memory")
+	h := fk2.NewMemoryHandler("memory")
 	s := New(h, ReadOnly())
 	f := frag(user42)
 	e, err := s.Put(ctx, f, []byte(`"x"`))
 	if err != nil || e.Status != apicore.CacheStatusMiss || e.OriginRequestID != "unknown" {
 		t.Fatalf("Put = %+v, %v", e, err)
 	}
-	key, _, _ := s.resolve(ctx, f)
-	if _, ok, _ := h.Get(ctx, key); ok {
+	r, _ := s.resolve(ctx, f)
+	if _, ok, _ := h.Get(ctx, r.Digest); ok {
 		t.Fatal("ReadOnly wrote the payload")
 	}
-	if _, ok, _ := h.Get(ctx, key+":meta"); ok {
+	if _, ok, _ := h.Get(ctx, fk2.SidecarKey(r.Digest)); ok {
 		t.Fatal("ReadOnly wrote the sidecar")
 	}
 	if _, ok, _ := s.Get(ctx, f); ok {
@@ -153,14 +160,14 @@ func TestReadOnlyWritesNothing(t *testing.T) {
 
 func TestNoSidecar(t *testing.T) {
 	ctx := context.Background()
-	h := fragkeys.NewMemoryHandler("memory")
+	h := fk2.NewMemoryHandler("memory")
 	s := New(h, NoSidecar())
 	f := frag(user42)
 	if _, err := s.Put(ctx, f, []byte(`1`)); err != nil {
 		t.Fatal(err)
 	}
-	key, _, _ := s.resolve(ctx, f)
-	if _, ok, _ := h.Get(ctx, key+":meta"); ok {
+	r, _ := s.resolve(ctx, f)
+	if _, ok, _ := h.Get(ctx, fk2.SidecarKey(r.Digest)); ok {
 		t.Fatal("NoSidecar wrote a sidecar")
 	}
 	lk, ok, _ := s.Get(ctx, f)
@@ -171,13 +178,13 @@ func TestNoSidecar(t *testing.T) {
 
 func TestTagOrderIndependence(t *testing.T) {
 	ctx := context.Background()
-	s := New(fragkeys.NewMemoryHandler("memory"))
+	s := New(fk2.NewMemoryHandler("memory"))
 	a := frag(apicore.Tag{Entity: "org", ID: "7"}, user42)
 	b := frag(user42, apicore.Tag{Entity: "org", ID: "7"}, user42) // reordered and duplicated
-	ka, _, _ := s.resolve(ctx, a)
-	kb, _, _ := s.resolve(ctx, b)
-	if ka != kb {
-		t.Fatalf("keys differ: %s vs %s", ka, kb)
+	ra, _ := s.resolve(ctx, a)
+	rb, _ := s.resolve(ctx, b)
+	if ra.Digest != rb.Digest {
+		t.Fatalf("keys differ: %s vs %s", ra.Digest, rb.Digest)
 	}
 	if _, err := s.Put(ctx, a, []byte(`"v"`)); err != nil {
 		t.Fatal(err)
@@ -187,20 +194,21 @@ func TestTagOrderIndependence(t *testing.T) {
 	}
 	va, _ := s.Versions(ctx, a)
 	vb, _ := s.Versions(ctx, b)
-	if strings.Join(va, ",") != strings.Join(vb, ",") || len(va) != 2 {
+	if strings.Join(va, ",") != strings.Join(vb, ",") || len(va) != 3 { // epoch + org + user
 		t.Fatalf("vtags %v vs %v", va, vb)
 	}
 }
 
 func TestPrefixAndGroupChangeKey(t *testing.T) {
 	ctx := context.Background()
-	h := fragkeys.NewMemoryHandler("memory")
+	h := fk2.NewMemoryHandler("memory")
 	f := frag(user42)
-	k1, _, _ := New(h).resolve(ctx, f)
-	k2, _, _ := New(h, Prefix("XX")).resolve(ctx, f)
+	r1, _ := New(h).resolve(ctx, f)
+	r2, _ := New(h, Prefix("XX")).resolve(ctx, f)
 	g := f
 	g.Group = "tenant7"
-	k3, _, _ := New(h).resolve(ctx, g)
+	r3, _ := New(h).resolve(ctx, g)
+	k1, k2, k3 := r1.Digest, r2.Digest, r3.Digest
 	if k1 == k2 || k1 == k3 {
 		t.Fatalf("expected distinct keys, got %s %s %s", k1, k2, k3)
 	}
@@ -208,7 +216,7 @@ func TestPrefixAndGroupChangeKey(t *testing.T) {
 
 func TestRevalidateEtag(t *testing.T) {
 	ctx := context.Background()
-	s := New(fragkeys.NewMemoryHandler("memory"))
+	s := New(fk2.NewMemoryHandler("memory"))
 	c := apicore.Cache{Stores: map[string]apicore.Store{"": s}, Invalidator: s}
 	r := httptest.NewRequest("GET", "/", nil)
 	ctx = apicore.WithCacheScope(ctx, apicore.NewCacheScope(c, r))
@@ -233,7 +241,7 @@ func TestRevalidateEtag(t *testing.T) {
 }
 
 func TestEndToEndMiddlewareFetchRespond(t *testing.T) {
-	s := New(fragkeys.NewMemoryHandler("memory"))
+	s := New(fk2.NewMemoryHandler("memory"))
 	c := apicore.Cache{Stores: map[string]apicore.Store{"": s}, Invalidator: s}
 	computed := 0
 	h := apicore.RequestIDMiddleware(apicore.CacheMiddleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -283,5 +291,205 @@ func TestEndToEndMiddlewareFetchRespond(t *testing.T) {
 	}
 	if computed != 2 {
 		t.Fatalf("computed %d times, want 2", computed)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// userVtags returns the vtags of f without the implicit epoch tag.
+func userVtags(s *Store, f apicore.Fragment) ([]string, error) {
+	v, err := s.Versions(context.Background(), f)
+	if err != nil {
+		return nil, err
+	}
+	out := []string{}
+	for _, x := range v {
+		if !strings.HasPrefix(x, "epoch:") {
+			out = append(out, x)
+		}
+	}
+	return out, nil
+}
+
+// countingHandler counts handler calls to prove the round-trip budget.
+type countingHandler struct {
+	*fk2.MemoryHandler
+	getMulti, setMulti, other int
+}
+
+func (c *countingHandler) GetMulti(ctx context.Context, k []string) (map[string]string, error) {
+	c.getMulti++
+	return c.MemoryHandler.GetMulti(ctx, k)
+}
+func (c *countingHandler) SetMulti(ctx context.Context, e []fk2.Entry) error {
+	c.setMulti++
+	return c.MemoryHandler.SetMulti(ctx, e)
+}
+func (c *countingHandler) Get(ctx context.Context, k string) (string, bool, error) {
+	c.other++
+	return c.MemoryHandler.Get(ctx, k)
+}
+
+func TestHitRoundTrips(t *testing.T) {
+	ctx := context.Background()
+	h := &countingHandler{MemoryHandler: fk2.NewMemoryHandler("memory")}
+	s := New(h)
+	f := frag(user42, apicore.Tag{Entity: "org", ID: "7"}, apicore.Tag{Entity: "team", ID: "3"})
+	if _, err := s.Put(ctx, f, []byte(`"v"`)); err != nil { // seeds tags, writes
+		t.Fatal(err)
+	}
+	h.getMulti, h.setMulti, h.other = 0, 0, 0
+	if _, ok, _ := s.Get(ctx, f); !ok {
+		t.Fatal("expected hit")
+	}
+	if h.getMulti != 2 || h.setMulti != 0 || h.other != 0 {
+		t.Fatalf("hit cost GetMulti=%d SetMulti=%d Get=%d; want 2/0/0", h.getMulti, h.setMulti, h.other)
+	}
+	h.getMulti, h.setMulti = 0, 0
+	if _, err := s.Put(ctx, f, []byte(`"v"`)); err != nil {
+		t.Fatal(err)
+	}
+	if h.getMulti != 1 || h.setMulti != 1 {
+		t.Fatalf("put cost GetMulti=%d SetMulti=%d; want 1/1", h.getMulti, h.setMulti)
+	}
+}
+
+func TestConcurrentInvalidateIsAtomic(t *testing.T) {
+	ctx := context.Background()
+	s := New(fk2.NewMemoryHandler("memory"))
+	f := frag(user42)
+	version := func() int64 {
+		r, err := s.resolve(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range r.Tags {
+			if rt.Tag.Name() == "user" {
+				return rt.Version
+			}
+		}
+		t.Fatal("no user tag")
+		return 0
+	}
+	v0 := version()
+	const n = 64
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if err := s.Invalidate(ctx, user42); err != nil {
+				t.Error(err)
+			}
+		}()
+	}
+	wg.Wait()
+	if got := version() - v0; got != n {
+		t.Fatalf("version advanced by %d, want exactly %d", got, n)
+	}
+}
+
+func TestIncrementTTLOverride(t *testing.T) {
+	ctx := context.Background()
+	h := fk2.NewMemoryHandler("memory")
+	f := frag(user42)
+	vkey := func(s *Store) string {
+		r, _ := s.resolve(ctx, f)
+		for _, rt := range r.Tags {
+			if rt.Tag.Name() == "user" {
+				return rt.Tag.VersionKey()
+			}
+		}
+		return ""
+	}
+	// Policy default: 21 days.
+	s := New(h)
+	if err := s.Invalidate(ctx, user42); err != nil {
+		t.Fatal(err)
+	}
+	d, ok, _ := h.RawTTL(ctx, vkey(s))
+	if !ok || d != fk2.DefaultVersionTTL {
+		t.Fatalf("policy ttl = %v %v, want %v", d, ok, fk2.DefaultVersionTTL)
+	}
+	// Override: 90 seconds.
+	s2 := New(h, IncrementTTL(fk2.TTLSeconds(90)))
+	if err := s2.Invalidate(ctx, user42); err != nil {
+		t.Fatal(err)
+	}
+	d, ok, _ = h.RawTTL(ctx, vkey(s2))
+	if !ok || d <= 80*time.Second || d > 90*time.Second {
+		t.Fatalf("override ttl = %v %v, want ~90s", d, ok)
+	}
+}
+
+func TestConfigPassThrough(t *testing.T) {
+	ctx := context.Background()
+	h := fk2.NewMemoryHandler("memory")
+	cfg := fk2.NewConfig()
+	s := New(h, Config(cfg))
+	f := frag(user42)
+	r1, _ := s.resolve(ctx, f)
+	cfg.SetEpoch(2) // epoch is read at resolution (spec 12.2)
+	r2, _ := s.resolve(ctx, f)
+	if r1.Digest == r2.Digest {
+		t.Fatal("epoch bump did not change the key")
+	}
+	v, _ := s.Versions(ctx, f)
+	if v[0] != "epoch:global@v2" {
+		t.Fatalf("vtags = %v", v)
+	}
+}
+
+func TestVtagsMatchKeyUsed(t *testing.T) {
+	ctx := context.Background()
+	s := New(fk2.NewMemoryHandler("memory"))
+	f := frag(user42)
+	e, err := s.Put(ctx, f, []byte(`1`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r, _ := s.resolve(ctx, f)
+	if strings.Join(e.Vtags, ",") != strings.Join(entryVtags(r), ",") || len(r.Vtags()) != len(e.Vtags)+1 {
+		t.Fatalf("entry vtags %v != resolved %v (minus epoch)", e.Vtags, r.Vtags())
+	}
+}
+
+func TestInvalidTagFailsWithoutPanic(t *testing.T) {
+	s := New(fk2.NewMemoryHandler("memory"))
+	bad := apicore.Tag{Entity: "us\xffer", ID: "1"}
+	if _, ok, err := s.Get(context.Background(), frag(bad)); ok || err == nil {
+		t.Fatalf("Get = %v, %v; want error", ok, err)
+	}
+	if err := s.Invalidate(context.Background(), bad); err == nil {
+		t.Fatal("Invalidate: want error")
+	}
+}
+
+// TestRedisHandler runs the hit/miss/invalidate cycle on fk2redis when
+// FK_REDIS_ADDR is set (skipped otherwise).
+func TestRedisHandler(t *testing.T) {
+	addr := os.Getenv("FK_REDIS_ADDR")
+	if addr == "" {
+		t.Skip("FK_REDIS_ADDR not set")
+	}
+	ctx := context.Background()
+	rc := redis.NewClient(&redis.Options{Addr: addr})
+	defer rc.Close()
+	s := New(fk2redis.New(rc, "redis"), Prefix("T"+time.Now().Format("150405.000000")))
+	f := frag(user42)
+	if _, err := s.Put(ctx, f, []byte(`"r"`)); err != nil {
+		t.Fatal(err)
+	}
+	if lk, ok, err := s.Get(ctx, f); err != nil || !ok || lk.Entry.Layer != "redis" {
+		t.Fatalf("Get = %+v %v %v", lk, ok, err)
+	}
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() { defer wg.Done(); _ = s.Invalidate(ctx, user42) }()
+	}
+	wg.Wait()
+	if _, ok, _ := s.Get(ctx, f); ok {
+		t.Fatal("hit after invalidate")
 	}
 }
