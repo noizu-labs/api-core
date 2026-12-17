@@ -40,6 +40,11 @@ type writeOptions struct {
 	link     *string // base URL for the Link header; "" = the request URL
 	cdnKey   string  // "Surrogate-Key" or "Cache-Tag"
 	cdnTags  []string
+
+	// 0.4 cache overrides (contract section 7).
+	cacheMeta   *CacheMeta
+	hasMeta     bool // WithCacheMeta or WithoutCacheMeta was given
+	noSurrogate bool
 }
 
 // WithLinkHeader makes WriteEnvelope emit an RFC 8288 Link header built from
@@ -68,6 +73,84 @@ func WithCacheTag(vtags []string) WriteOption {
 // problem+json responses written through Respond.
 func WithAllow(methods ...string) WriteOption {
 	return func(o *writeOptions) { o.allow = methods }
+}
+
+// WithCacheMeta sets meta.cache to m, beating the handler's value and the
+// scope's aggregate. A nil m behaves like WithoutCacheMeta.
+func WithCacheMeta(m *CacheMeta) WriteOption {
+	return func(o *writeOptions) { o.cacheMeta, o.hasMeta = m, true }
+}
+
+// WithoutCacheMeta forces meta.cache to null.
+func WithoutCacheMeta() WriteOption {
+	return func(o *writeOptions) { o.cacheMeta, o.hasMeta = nil, true }
+}
+
+// WithoutSurrogateKeys suppresses the Surrogate-Key header the CacheScope
+// would otherwise emit. An explicit WithSurrogateKeys/WithCacheTag still wins.
+func WithoutSurrogateKeys() WriteOption {
+	return func(o *writeOptions) { o.noSurrogate = true }
+}
+
+// scopeOf returns the request's CacheScope, if any.
+func scopeOf(r *http.Request) *CacheScope {
+	if r == nil {
+		return nil
+	}
+	s, _ := CacheScopeFrom(r.Context())
+	return s
+}
+
+// withCacheMeta returns env, or a shallow copy whose meta.cache follows the
+// section 7 precedence: option, WithoutCacheMeta, handler value, scope
+// aggregate, unchanged. Explicit options apply without a scope; the
+// aggregate needs one.
+func (o *writeOptions) withCacheMeta(r *http.Request, env *Envelope) *Envelope {
+	var meta *CacheMeta
+	switch {
+	case o.hasMeta:
+		meta = o.cacheMeta
+	case env.Meta.Cache != nil:
+		return env
+	default:
+		s := scopeOf(r)
+		if s == nil {
+			return env
+		}
+		entries := s.Entries()
+		if len(entries) == 0 {
+			return env
+		}
+		agg, err := AggregateCache(entries, CacheOptions{Now: s.cache.now(), Vtags: s.diag.Vtags})
+		if err != nil {
+			return env
+		}
+		meta = agg
+	}
+	cp := *env
+	cp.Meta.Cache = meta
+	return &cp
+}
+
+// autoSurrogate emits Surrogate-Key from the scope's recorded vtags unless
+// suppressed or an explicit option was given.
+func (o *writeOptions) autoSurrogate(h http.Header, r *http.Request) {
+	s := scopeOf(r)
+	if s == nil || o.noSurrogate || o.cdnKey != "" {
+		return
+	}
+	if v := SurrogateKeyHeader(vtagsOf(s.Entries())); v != "" {
+		h.Set("Surrogate-Key", v)
+	}
+}
+
+// vary is the Vary value: the 0.1 base plus the scope's diagnostic headers.
+func varyFor(r *http.Request) string {
+	s := scopeOf(r)
+	if s == nil || len(s.diag.Vary) == 0 {
+		return varyHeader
+	}
+	return varyHeader + ", " + strings.Join(s.diag.Vary, ", ")
 }
 
 func (o *writeOptions) apply(h http.Header) {
@@ -121,6 +204,7 @@ func WithLocation(loc string) WriteOption {
 // before WriteHeader; the status comes from env.Status.
 func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts ...WriteOption) error {
 	o := newWriteOptions(opts)
+	env = o.withCacheMeta(r, env)
 	body, err := json.Marshal(env)
 	if err != nil {
 		return fmt.Errorf("apicore: marshal envelope: %w", err)
@@ -143,8 +227,9 @@ func WriteEnvelope(w http.ResponseWriter, r *http.Request, env *Envelope, opts .
 		h.Set("Deprecation", date)
 	}
 	o.apply(h)
+	o.autoSurrogate(h, r)
 	o.applyLink(h, r, env)
-	h.Set("Vary", varyHeader)
+	h.Set("Vary", varyFor(r))
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
 	defer stopForEnvelope(r, env)
@@ -195,7 +280,8 @@ func negotiateProblem(w http.ResponseWriter, r *http.Request, env *Envelope, o *
 		h.Set("Content-Language", env.Meta.Locale)
 	}
 	o.apply(h)
-	h.Set("Vary", varyHeader)
+	o.autoSurrogate(h, r)
+	h.Set("Vary", varyFor(r))
 	h.Set("X-Request-Id", env.Meta.Request.ID)
 	w.WriteHeader(env.Status)
 	defer stopForEnvelope(r, env)
