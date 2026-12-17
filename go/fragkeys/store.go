@@ -19,6 +19,7 @@ package fkstore
 
 import (
 	"context"
+	"fmt"
 	"time"
 
 	"github.com/noizu-labs-fragmented-keys/fragmented-keys-go/fk2"
@@ -37,8 +38,11 @@ type config struct {
 // Option configures New.
 type Option func(*config)
 
-// ReadOnly makes Put a no-op (it still returns a miss entry). Use it for a
-// cache owned by another service that this API only reads.
+// ReadOnly makes Put write nothing: no payload and no sidecar (it still
+// returns a miss entry). Use it for a cache owned by another service that
+// this API only reads. Resolving a key may still seed a missing tag version
+// with SET NX, as every FK/2 read does (spec 13.3); concurrent seeders
+// converge on one value, so this never changes the owner's keys.
 func ReadOnly() Option { return func(c *config) { c.readOnly = true } }
 
 // NoSidecar neither writes nor reads the ":meta" sidecar entry. Hits report
@@ -112,7 +116,12 @@ func (s *Store) now() time.Time {
 // config. FK/2 sorts and de-duplicates at resolution.
 func (s *Store) fkTags(tags []apicore.Tag) ([]*fk2.Tag, error) {
 	out := make([]*fk2.Tag, 0, len(tags))
+	seen := make(map[apicore.Tag]bool, len(tags))
 	for _, t := range tags {
+		if seen[t] {
+			continue // duplicate (entity, id): bump or render it once
+		}
+		seen[t] = true
 		opts := []fk2.TagOption{fk2.WithHandler(s.h), fk2.WithConfig(s.cfg)}
 		if s.c.prefix != nil {
 			opts = append(opts, fk2.WithPrefix(*s.c.prefix))
@@ -213,7 +222,9 @@ func (s *Store) Get(ctx context.Context, f apicore.Fragment) (apicore.CacheLooku
 	storedAt, origin, ttl := s.now(), "unknown", (*int)(nil)
 	if raw, ok := vals[fk2.SidecarKey(r.Digest)]; ok {
 		if m := fk2.ParseMeta(raw); m != nil {
-			storedAt = m.StoredAt
+			if !m.StoredAt.IsZero() {
+				storedAt = m.StoredAt
+			}
 			if m.OriginRequestID != "" {
 				origin = m.OriginRequestID
 			}
@@ -242,7 +253,7 @@ func (s *Store) Put(ctx context.Context, f apicore.Fragment, value []byte) (apic
 		origin = id.ID
 	}
 	var ttl *int
-	fkttl := fk2.KeepTTL
+	fkttl := fk2.NoTTL // fragment TTL 0: no expiry
 	if f.TTL > 0 {
 		secs := int(f.TTL / time.Second)
 		ttl = &secs
@@ -273,9 +284,9 @@ func (s *Store) Invalidate(ctx context.Context, tags ...apicore.Tag) error {
 	if err != nil {
 		return err
 	}
-	for _, t := range fts {
+	for i, t := range fts {
 		if _, err := t.Increment(ctx, s.c.incrTTL...); err != nil {
-			return err
+			return fmt.Errorf("fkstore: invalidated %d of %d tags before failing: %w", i, len(fts), err)
 		}
 	}
 	return nil

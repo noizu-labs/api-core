@@ -493,3 +493,29 @@ func TestRedisHandler(t *testing.T) {
 		t.Fatal("hit after invalidate")
 	}
 }
+
+func TestInvalidateDeduplicatesTags(t *testing.T) {
+	ctx := context.Background()
+	s := New(fk2.NewMemoryHandler("memory"))
+	f := frag(user42)
+	version := func() int64 {
+		r, err := s.resolve(ctx, f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, rt := range r.Tags {
+			if rt.Tag.Name() == "user" {
+				return rt.Version
+			}
+		}
+		t.Fatal("no user tag")
+		return 0
+	}
+	v0 := version()
+	if err := s.Invalidate(ctx, user42, user42, user42); err != nil {
+		t.Fatal(err)
+	}
+	if got := version() - v0; got != 1 {
+		t.Fatalf("duplicate tags in one Invalidate bumped %d times, want 1", got)
+	}
+}
