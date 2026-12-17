@@ -103,12 +103,9 @@ func scopeOf(r *http.Request) *CacheScope {
 
 // withCacheMeta returns env, or a shallow copy whose meta.cache follows the
 // section 7 precedence: option, WithoutCacheMeta, handler value, scope
-// aggregate, unchanged. Without a scope env is returned untouched.
+// aggregate, unchanged. Explicit options apply without a scope; the
+// aggregate needs one.
 func (o *writeOptions) withCacheMeta(r *http.Request, env *Envelope) *Envelope {
-	s := scopeOf(r)
-	if s == nil {
-		return env
-	}
 	var meta *CacheMeta
 	switch {
 	case o.hasMeta:
@@ -116,6 +113,10 @@ func (o *writeOptions) withCacheMeta(r *http.Request, env *Envelope) *Envelope {
 	case env.Meta.Cache != nil:
 		return env
 	default:
+		s := scopeOf(r)
+		if s == nil {
+			return env
+		}
 		entries := s.Entries()
 		if len(entries) == 0 {
 			return env
