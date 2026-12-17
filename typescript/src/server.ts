@@ -93,12 +93,11 @@ function isResource(data: unknown): data is Resource {
  * The status is `envelope.status` — init cannot override it.
  */
 export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit = {}): Response {
-  const scope = init.cacheScope;
-  const scoped = scope !== undefined ? applyCacheScope(envelope, init, scope) : null;
-  if (scoped !== null) envelope = scoped.envelope;
+  const scoped = applyCacheScope(envelope, init, init.cacheScope);
+  envelope = scoped.envelope;
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
-  headers.set("vary", scoped !== null && scoped.vary.length > 0 ? `${VARY}, ${scoped.vary.join(", ")}` : VARY);
+  headers.set("vary", scoped.vary.length > 0 ? `${VARY}, ${scoped.vary.join(", ")}` : VARY);
   if (envelope.meta?.locale) headers.set("content-language", envelope.meta.locale);
   if (envelope.meta?.request?.id) headers.set("x-request-id", envelope.meta.request.id);
   if (isResource(envelope.data)) headers.set("etag", `"${envelope.data.version}"`);
@@ -123,7 +122,7 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
     const link = linkHeader(init.linkBaseUrl, envelope.pagination);
     if (link !== "") headers.set("link", link);
   }
-  const tagSource = init.vtags !== undefined ? init.vtags : scoped?.vtags;
+  const tagSource = init.vtags !== undefined ? init.vtags : scoped.vtags;
   if (tagSource !== undefined && tagSource.length > 0) {
     const [name, value] = cdnTagHeader(tagSource, init.cdnTagHeader);
     if (value !== "") headers.set(name, value);
@@ -141,17 +140,17 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
 function applyCacheScope(
   envelope: Envelope<unknown>,
   init: EnvelopeInit,
-  scope: CacheScope,
+  scope: CacheScope | undefined,
 ): { envelope: Envelope<unknown>; vtags: string[] | undefined; vary: string[] } {
-  const entries = scope.entries();
+  const entries = scope ? scope.entries() : [];
   let cache: CacheMeta | null | undefined;
   if (init.cacheMeta !== undefined) cache = init.cacheMeta;
   else if (init.noCacheMeta === true) cache = null;
   else if (envelope.meta?.cache != null) cache = undefined;
-  else if (entries.length > 0) cache = aggregateCache(entries, { now: scope.now(), vtags: scope.diagnostics.vtags });
+  else if (scope && entries.length > 0) cache = aggregateCache(entries, { now: scope.now(), vtags: scope.diagnostics.vtags });
   const out = cache !== undefined && envelope.meta ? { ...envelope, meta: { ...envelope.meta, cache } } : envelope;
-  const vtags = init.noSurrogateKeys === true ? undefined : [...new Set(entries.flatMap((e) => e.vtags ?? []))];
-  return { envelope: out, vtags, vary: scope.diagnostics.vary };
+  const vtags = init.noSurrogateKeys === true || !scope ? undefined : [...new Set(entries.flatMap((e) => e.vtags ?? []))];
+  return { envelope: out, vtags, vary: scope ? scope.diagnostics.vary : [] };
 }
 
 /** Observer stop event (contract 5); fires at most once per request id. */
