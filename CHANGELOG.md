@@ -3,6 +3,7 @@
 ## typescript
 
 ## 0.4.0 — 2026-12-18
+- Published: `@noizu/api-core@0.4.0` to npm on 2026-12-18.
 - Fragment-aware caching (docs/contract-0.4.md): `createCacheScope` with `fetch`/`invalidate`/`revalidate`/`entries`/`disable`; `CacheStore`/`Invalidator`/`Purger`/`Versioned`/`Codec`/`CachePolicy`; `MemoryStore`; pure-TS MD5 for the revalidate ETag (main entry stays free of `node:` imports); render options `cacheScope`/`cacheMeta`/`noCacheMeta`/`noSurrogateKeys`, where explicit options apply without a scope; `/node` `runWithCacheScope`/`fetchFragment`/`invalidateTags` (199 tests) (#15, #16, epic.cache-0.4).
 
 ## Unreleased
@@ -48,6 +49,7 @@
 ## elixir
 
 ## 0.4.0 — 2026-12-18
+- Published: `noizu_api_core` 0.4.0 to Hex (package only, no docs) on 2026-12-18.
 - Fragment-aware caching: `NoizuApiCore.Cache.fetch/invalidate/revalidate`; `Cache.Config`/`Scope`/`Tag`/`Fragment`/`Lookup`; the `Store`/`Invalidator`/`Purger`/`Codec`/`Policy`/`Versioned` behaviours; `Cache.MemoryStore`; `Plug.Cache`; and the `Plug.Render` options `cache_meta:`/`no_cache_meta:`/`no_surrogate_keys:`. No new deps (143 tests) (#19).
 
 ## Unreleased
