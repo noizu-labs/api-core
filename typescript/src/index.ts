@@ -7,7 +7,7 @@ import type { Meta, RequestMeta, CacheMeta } from "./meta.js";
 import type { MetaOptions, IdentityMetaOptions } from "./build.js";
 import type { BatchItem } from "./batch.js";
 
-export const VERSION = "0.3.0";
+export const VERSION = "0.4.0";
 
 // §15 reference types.
 export type { Outcome, Envelope, One, Many, Batch };
@@ -102,3 +102,12 @@ export type {
 // 0.3.0 — observer hooks (contract 5).
 export { addObserver } from "./observer.js";
 export type { Observer, RequestEvent, RequestStartEvent, RequestStopEvent } from "./observer.js";
+
+// 0.4.0 — fragment-aware caching (contract-0.4).
+export { createCacheScope, NoCacheScopeError, jsonCodec } from "./fragcache.js";
+export type {
+  Tag, Fragment, Lookup, CacheContext, CacheStore, Invalidator, Purger, Versioned, Codec, CachePolicy,
+  CacheRequest, CacheConfig, CacheScope, CreateCacheScopeOptions, RevalidateResult,
+} from "./fragcache.js";
+export { MemoryStore } from "./memorystore.js";
+export type { MemoryStoreOptions } from "./memorystore.js";

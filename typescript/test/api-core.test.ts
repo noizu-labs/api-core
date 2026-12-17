@@ -164,6 +164,6 @@ describe("builders", () => {
 
 describe("package", () => {
   it("exposes version 0.3.0", () => {
-    expect(VERSION).toBe("0.3.0");
+    expect(VERSION).toBe("0.4.0");
   });
 });

@@ -13,7 +13,9 @@ import type { Problem, Resource } from "./index.js";
 import type { HeaderSource } from "./requestid.js";
 import { emitStop } from "./observer.js";
 import { linkHeader } from "./cursor.js";
-import { cdnTagHeader, type CdnTagHeader } from "./cache.js";
+import { aggregateCache, cdnTagHeader, type CdnTagHeader } from "./cache.js";
+import type { CacheScope } from "./fragcache.js";
+import type { CacheMeta } from "./meta.js";
 
 /** Extra header overrides a route handler can force onto the response. */
 export interface EnvelopeInit {
@@ -38,6 +40,17 @@ export interface EnvelopeInit {
   vtags?: readonly string[];
   /** Header carrying the CDN tags: `Surrogate-Key` (default, space-separated) or `Cache-Tag` (comma-separated). */
   cdnTagHeader?: CdnTagHeader;
+  /**
+   * 0.4: the request's cache scope. Fills `meta.cache` from recorded entries,
+   * `Surrogate-Key` from their vtags and `Vary` from the diagnostics.
+   */
+  cacheScope?: CacheScope;
+  /** 0.4: force `meta.cache` to this value (beats everything). */
+  cacheMeta?: CacheMeta;
+  /** 0.4: force `meta.cache` to null (beats the handler's and the scope's). */
+  noCacheMeta?: boolean;
+  /** 0.4: do not derive a Surrogate-Key header from the scope. */
+  noSurrogateKeys?: boolean;
 }
 
 const VARY = "Accept, Accept-Language, Authorization";
@@ -80,9 +93,12 @@ function isResource(data: unknown): data is Resource {
  * The status is `envelope.status` — init cannot override it.
  */
 export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit = {}): Response {
+  const scope = init.cacheScope;
+  const scoped = scope !== undefined ? applyCacheScope(envelope, init, scope) : null;
+  if (scoped !== null) envelope = scoped.envelope;
   const headers = new Headers(init.headers);
   headers.set("content-type", "application/json");
-  headers.set("vary", VARY);
+  headers.set("vary", scoped !== null && scoped.vary.length > 0 ? `${VARY}, ${scoped.vary.join(", ")}` : VARY);
   if (envelope.meta?.locale) headers.set("content-language", envelope.meta.locale);
   if (envelope.meta?.request?.id) headers.set("x-request-id", envelope.meta.request.id);
   if (isResource(envelope.data)) headers.set("etag", `"${envelope.data.version}"`);
@@ -107,13 +123,35 @@ export function envelopeResponse(envelope: Envelope<unknown>, init: EnvelopeInit
     const link = linkHeader(init.linkBaseUrl, envelope.pagination);
     if (link !== "") headers.set("link", link);
   }
-  if (init.vtags !== undefined && init.vtags.length > 0) {
-    const [name, value] = cdnTagHeader(init.vtags, init.cdnTagHeader);
+  const tagSource = init.vtags !== undefined ? init.vtags : scoped?.vtags;
+  if (tagSource !== undefined && tagSource.length > 0) {
+    const [name, value] = cdnTagHeader(tagSource, init.cdnTagHeader);
     if (value !== "") headers.set(name, value);
   }
 
   fireStop(envelope);
   return new Response(JSON.stringify(envelope), { status: envelope.status, headers });
+}
+
+/**
+ * Contract 0.4 section 7: meta.cache precedence (cacheMeta, noCacheMeta, the
+ * handler's non-null value, scope aggregate, unchanged), the scope's vtag
+ * union for Surrogate-Key (explicit init.vtags wins) and the Vary additions.
+ */
+function applyCacheScope(
+  envelope: Envelope<unknown>,
+  init: EnvelopeInit,
+  scope: CacheScope,
+): { envelope: Envelope<unknown>; vtags: string[] | undefined; vary: string[] } {
+  const entries = scope.entries();
+  let cache: CacheMeta | null | undefined;
+  if (init.cacheMeta !== undefined) cache = init.cacheMeta;
+  else if (init.noCacheMeta === true) cache = null;
+  else if (envelope.meta?.cache != null) cache = undefined;
+  else if (entries.length > 0) cache = aggregateCache(entries, { now: scope.now(), vtags: scope.diagnostics.vtags });
+  const out = cache !== undefined && envelope.meta ? { ...envelope, meta: { ...envelope.meta, cache } } : envelope;
+  const vtags = init.noSurrogateKeys === true ? undefined : [...new Set(entries.flatMap((e) => e.vtags ?? []))];
+  return { envelope: out, vtags, vary: scope.diagnostics.vary };
 }
 
 /** Observer stop event (contract 5); fires at most once per request id. */
